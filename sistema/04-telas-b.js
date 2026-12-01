@@ -629,13 +629,15 @@ function cpfOk(v) {
 }
 function mascaraCPF(inp) { inp.addEventListener("input", () => { inp.value = fmtCPF(inp.value); }); }
 const NOMES_UNIDADE = { TERRA_FIRME: "UPA Terra Firme", JURUNAS: "UPA Jurunas" };
-const PERFIL_TXT = { admin: "Administrador (todas as unidades)", gestor: "Gestor (lança e altera)", consulta: "Somente consulta" };
+const PERFIL_TXT = { super: "Super usuário (todas as unidades e tudo)", admin: "Administrador da unidade (inclui usuários)", gestor: "Gestor (lança e altera)", consulta: "Somente consulta" };
+const perfisQuePosso = () => Object.entries(PERFIL_TXT).filter(([k]) => k !== "super" || S.perfil === "super");
+const unidadesQuePosso = () => Object.entries(NOMES_UNIDADE).filter(([k]) => S.perfil === "super" || S.unidades.some((u) => u.id === k));
 let listaUsuarios = null;
 VIEWS.usuarios = {
   html() {
     if (!listaUsuarios) { setTimeout(() => carregarUsuarios(), 0); return `<div class="vazio">Carregando usuários…</div>`; }
     return `
-    <div class="entre mb"><p class="muted" style="margin:0;max-width:720px">Cada pessoa entra com o <b>CPF</b> e a senha, e escolhe a unidade no login. A senha provisória que você define aqui é trocada pela própria pessoa no primeiro acesso.</p>
+    <div class="entre mb"><p class="muted" style="margin:0;max-width:720px">Cada pessoa entra com o <b>CPF</b> e a senha, e escolhe a unidade no login. A senha provisória que você define aqui é trocada pela própria pessoa no primeiro acesso. ${S.perfil === "super" ? "Como <b>super usuário</b>, você vê e cuida dos usuários de todas as unidades." : "Você vê e cuida só dos usuários da(s) sua(s) unidade(s)."} Só o super usuário acessa todas as unidades; os demais ficam presos às unidades marcadas.</p>
       <button class="btn pri" data-acao="novo">+ Novo usuário</button></div>
     ${listaUsuarios.length ? `<div class="card" style="padding:0"><div class="rolagem"><table class="lista">
       <tr><th>Nome</th><th>CPF</th><th>Perfil</th><th>Unidades</th><th>Situação</th><th>Último acesso</th><th></th></tr>
@@ -663,16 +665,16 @@ function modalUsuario(u0) {
       ${campo("Nome", `<input id="us-nome" value="${esc(u.nome || "")}">`, "grid-column:1/-1")}
       ${campo("CPF", `<input id="us-cpf" inputmode="numeric" value="${fmtCPF(u.cpf || "")}" placeholder="000.000.000-00">`)}
       ${campo(u.id ? "Nova senha provisória (deixe vazio para manter)" : "Senha provisória", `<input id="us-senha" type="text" autocomplete="off" placeholder="mínimo 6 caracteres">`)}
-      ${campo("Perfil", `<select id="us-perfil">${opcoes(Object.entries(PERFIL_TXT), u.perfil)}</select>`, "grid-column:1/-1")}
+      ${campo("Perfil", `<select id="us-perfil">${opcoes(perfisQuePosso(), u.perfil)}</select>`, "grid-column:1/-1")}
       <div id="us-unidades" style="grid-column:1/-1"><label class="campo">Unidades que pode acessar</label>
-        <div class="flex">${Object.entries(NOMES_UNIDADE).map(([k, n]) => `<label class="flex" style="gap:6px;border:1px solid var(--linha);border-radius:8px;padding:8px 12px"><input type="checkbox" value="${k}" ${u.unidades.includes(k) ? "checked" : ""}> ${n}</label>`).join("")}</div></div>
+        <div class="flex">${unidadesQuePosso().map(([k, n]) => `<label class="flex" style="gap:6px;border:1px solid var(--linha);border-radius:8px;padding:8px 12px"><input type="checkbox" value="${k}" ${u.unidades.includes(k) ? "checked" : ""}> ${n}</label>`).join("")}</div></div>
       ${u.id ? `<label style="grid-column:1/-1;display:flex;gap:8px;align-items:center"><input type="checkbox" id="us-ativo" ${u.ativo ? "checked" : ""}> Acesso liberado</label>` : ""}
     </div>
     <div class="entre mt"><div>${u.id ? `<button class="btn perigo" data-acao="excluir">Excluir</button>` : ""}</div>
       <div class="flex"><button class="btn" data-acao="fechar">Cancelar</button><button class="btn pri" data-acao="salvar">Salvar</button></div></div>`);
   mascaraCPF($("#us-cpf", m));
   const per = $("#us-perfil", m), un = $("#us-unidades", m);
-  const mostra = () => { un.style.display = per.value === "admin" ? "none" : ""; };
+  const mostra = () => { un.style.display = per.value === "super" ? "none" : ""; };
   per.onchange = mostra; mostra();
   acoes({
     fechar: fecharModal,
@@ -680,7 +682,7 @@ function modalUsuario(u0) {
       const body = { nome: val("#us-nome", m), cpf: val("#us-cpf", m), perfil: per.value, unidades: $$("#us-unidades input:checked", m).map((x) => x.value), senha: val("#us-senha", m), ativo: u.id ? val("#us-ativo", m) : true };
       if (!body.nome) return toast("Informe o nome.", true);
       if (!cpfOk(body.cpf)) return toast("CPF inválido.", true);
-      if (body.perfil !== "admin" && !body.unidades.length) return toast("Marque ao menos uma unidade.", true);
+      if (body.perfil !== "super" && !body.unidades.length) return toast("Marque ao menos uma unidade.", true);
       if ((!u.id || body.senha) && body.senha.length < 6) return toast("A senha provisória precisa ter pelo menos 6 caracteres.", true);
       const ok = await tentar(async () => { await Armazem.api(u.id ? `/api/cde/usuarios/${u.id}` : "/api/cde/usuarios", { method: u.id ? "PUT" : "POST", body: JSON.stringify(body) }); },
         u.id ? "Usuário atualizado." : `Usuário criado. Passe o CPF e a senha provisória para ${body.nome.split(" ")[0]}.`);

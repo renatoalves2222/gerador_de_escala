@@ -119,6 +119,7 @@ const S = {
   usuario: "",
   podeGravar: true,
   admin: false,
+  perfil: "",
   unidade: "", // TERRA_FIRME | JURUNAS (online)
   unidades: [],
   tela: ls("cde_tela") || "painel",
@@ -142,7 +143,7 @@ const Armazem = {
   async carregar() {
     if (S.modo === "online") {
       const j = await Armazem.api("/api/cde/dados");
-      S.podeGravar = j.podeGravar; S.usuario = j.usuario; S.admin = !!j.admin; S.unidade = j.unidade; S.unidades = j.unidades || [];
+      S.podeGravar = j.podeGravar; S.usuario = j.usuario; S.admin = !!j.admin; S.perfil = j.perfil || ""; S.unidade = j.unidade; S.unidades = j.unidades || [];
       S.dados = { config: completarConfig(j.config), colaboradores: j.colaboradores, ocorrencias: j.ocorrencias, trocas: j.trocas };
       if (!j.config) {
         if (j.unidade === "TERRA_FIRME") Object.assign(S.dados.config, { unidade: "UPA TERRA FIRME", regra12x36: "continua", codigosSimples: false });

@@ -9,7 +9,11 @@ const { migrarTerraFirme } = require("./migrar-terra-firme");
 
 const COLECOES = ["config", "colaboradores", "ocorrencias", "trocas"];
 const UNIDADES = { TERRA_FIRME: "UPA Terra Firme", JURUNAS: "UPA Jurunas" };
-const PERFIS = ["admin", "gestor", "consulta"];
+// super = todas as unidades e tudo (inclusive usuários de qualquer unidade)
+// admin = administrador das SUAS unidades (lança, configura e cuida dos usuários delas)
+// gestor = lança e altera nas suas unidades · consulta = só vê as suas unidades
+const PERFIS = ["super", "admin", "gestor", "consulta"];
+const GERENCIA_USUARIOS = ["super", "admin"];
 
 async function initCde() {
   await pool.query(`
@@ -44,6 +48,15 @@ async function initCde() {
     await pool.query("ALTER TABLE cde_docs DROP CONSTRAINT IF EXISTS cde_docs_pkey");
     await pool.query("ALTER TABLE cde_docs ADD PRIMARY KEY (unidade, colecao, id)");
   }
+  // até aqui "admin" tinha todas as unidades. Super usuários definidos pelo Renato:
+  // Renato e Marcus Luz. Os demais "admin" continuam administradores, agora presos às
+  // unidades marcadas no cadastro. Só roda uma vez.
+  await pool.query("CREATE TABLE IF NOT EXISTS cde_meta (chave text PRIMARY KEY, valor text)");
+  const { rows: mig } = await pool.query("SELECT 1 FROM cde_meta WHERE chave = 'perfil_super'");
+  if (!mig[0]) {
+    await pool.query("UPDATE cde_usuarios SET perfil = 'super' WHERE perfil = 'admin' AND (nome ILIKE '%RENATO%' OR nome ILIKE '%MARCUS%LUZ%')");
+    await pool.query("INSERT INTO cde_meta (chave, valor) VALUES ('perfil_super', now()::text)");
+  }
   // cópia única dos dados da Terra Firme (tabelas antigas continuam intactas)
   try { await migrarTerraFirme(); } catch (e) { console.error("Migração Terra Firme falhou (dados antigos intactos):", e); }
 }
@@ -62,21 +75,38 @@ function registrarCde(app, { ah, JWT_SECRET }) {
   app.get(["/", "/jurunas", "/jurunas/", "/terra-firme", "/terra-firme/"], (req, res) => res.sendFile(pagina));
   app.get(["/antigo", "/antigo/"], (req, res) => res.sendFile(antiga));
 
-  const assinar = (u, unidade) => jwt.sign({ tipo: "cde", id: u.id, nome: u.nome, perfil: u.perfil, unidades: u.unidades, unidade }, JWT_SECRET, { expiresIn: "12h" });
+  const assinar = (u, unidade) => jwt.sign({ tipo: "cde", id: u.id, nome: u.nome, unidade, legado: !!u.legado }, JWT_SECRET, { expiresIn: "12h" });
+  // acesso antigo por e-mail: administrador do gerador = super usuário; os demais, gestores da própria unidade
+  const legadoParaUsuario = (g) => ({ id: g.id, nome: g.nome, perfil: g.is_admin ? "super" : "gestor", unidades: g.is_admin ? Object.keys(UNIDADES) : [g.unidade || "TERRA_FIRME"], trocar_senha: false, legado: true });
 
-  function autenticar(req, res, next) {
+  const unidadesDo = (u) => (u.perfil === "super" ? Object.keys(UNIDADES) : (u.unidades || []).filter((x) => UNIDADES[x]));
+  // A cada acesso confere no banco: usuário ativo, perfil e unidades atuais (o que
+  // o administrador mudar vale na hora, sem esperar o login expirar).
+  async function autenticar(req, res, next) {
     const h = req.headers.authorization || "";
     const token = h.startsWith("Bearer ") ? h.slice(7) : null;
     if (!token) return res.status(401).json({ erro: "Não autenticado." });
+    let t;
+    try { t = jwt.verify(token, JWT_SECRET); } catch { return res.status(401).json({ erro: "Sessão inválida ou expirada." }); }
+    if (t.tipo !== "cde" || !UNIDADES[t.unidade]) return res.status(401).json({ erro: "Sessão inválida. Entre novamente." });
     try {
-      const t = jwt.verify(token, JWT_SECRET);
-      if (t.tipo !== "cde" || !UNIDADES[t.unidade]) return res.status(401).json({ erro: "Sessão inválida. Entre novamente." });
-      req.u = t;
+      let atual;
+      if (t.legado) {
+        const { rows } = await pool.query("SELECT id, nome, is_admin, unidade FROM gestores WHERE id = $1", [t.id]);
+        if (rows[0]) atual = legadoParaUsuario(rows[0]);
+      } else {
+        const { rows } = await pool.query("SELECT id, nome, perfil, unidades, ativo FROM cde_usuarios WHERE id = $1", [t.id]);
+        if (rows[0] && rows[0].ativo) atual = rows[0];
+      }
+      if (!atual) return res.status(401).json({ erro: "Seu acesso mudou ou foi encerrado. Entre novamente." });
+      const unidades = unidadesDo(atual);
+      if (!unidades.includes(t.unidade)) return res.status(403).json({ erro: "Seu usuário não tem mais acesso a esta unidade. Entre novamente." });
+      req.u = { id: atual.id, nome: atual.nome, perfil: atual.perfil, unidades, unidade: t.unidade, legado: !!t.legado };
       next();
-    } catch { return res.status(401).json({ erro: "Sessão inválida ou expirada." }); }
+    } catch (e) { next(e); }
   }
   const podeGravar = (req, res, next) => (req.u.perfil === "consulta" ? res.status(403).json({ erro: "Seu usuário pode só consultar." }) : next());
-  const exigirAdmin = (req, res, next) => (req.u.perfil === "admin" ? next() : res.status(403).json({ erro: "Somente administradores." }));
+  const exigirAdmin = (req, res, next) => (GERENCIA_USUARIOS.includes(req.u.perfil) ? next() : res.status(403).json({ erro: "Somente administradores." }));
   function colecaoValida(req, res, next) {
     if (!COLECOES.includes(req.params.colecao)) return res.status(400).json({ erro: "Coleção inválida." });
     next();
@@ -97,7 +127,7 @@ function registrarCde(app, { ah, JWT_SECRET }) {
       const { rows } = await pool.query("SELECT * FROM gestores WHERE email = $1", [String(email).toLowerCase().trim()]);
       const g = rows[0];
       if (!g || !(await bcrypt.compare(senha, g.senha_hash))) throw Object.assign(new Error("E-mail ou senha incorretos."), { status: 401 });
-      return { id: g.id, nome: g.nome, perfil: g.is_admin ? "admin" : "gestor", unidades: g.is_admin ? Object.keys(UNIDADES) : [g.unidade || "TERRA_FIRME"], trocar_senha: false, legado: true };
+      return legadoParaUsuario(g);
     }
     throw Object.assign(new Error("Informe o CPF."), { status: 400 });
   }
@@ -105,7 +135,7 @@ function registrarCde(app, { ah, JWT_SECRET }) {
     const b = req.body || {};
     let u;
     try { u = await usuarioDoLogin(b); } catch (e) { return res.status(e.status || 500).json({ erro: e.message }); }
-    const unidades = u.perfil === "admin" ? Object.keys(UNIDADES) : u.unidades.filter((x) => UNIDADES[x]);
+    const unidades = unidadesDo(u);
     if (!unidades.length) return res.status(403).json({ erro: "Seu usuário não está ligado a nenhuma unidade. Fale com o administrador." });
     const unidade = b.unidade || (unidades.length === 1 ? unidades[0] : null);
     if (!unidade) return res.status(400).json({ erro: "Escolha a unidade." });
@@ -130,29 +160,40 @@ function registrarCde(app, { ah, JWT_SECRET }) {
     res.json({ ok: true });
   }));
 
-  // ------------------------------------------------------------ usuários (admin)
-  const publico = (u) => ({ id: u.id, cpf: u.cpf, nome: u.nome, perfil: u.perfil, unidades: u.unidades, ativo: u.ativo, trocarSenha: u.trocar_senha, ultimoAcesso: u.ultimo_acesso });
-  function validarUsuario(b, novo) {
+  // ------------------------------------------------------------ usuários
+  // super usuário: todos. Administrador de unidade: só usuários (não super) cujas
+  // unidades estão todas dentro das dele, e só pode dar as unidades que ele tem.
+  const publico = (u) => ({ id: u.id, cpf: u.cpf, nome: u.nome, perfil: u.perfil, unidades: u.perfil === "super" ? Object.keys(UNIDADES) : u.unidades, ativo: u.ativo, trocarSenha: u.trocar_senha, ultimoAcesso: u.ultimo_acesso });
+  const dentro = (lista, permitidas) => lista.every((x) => permitidas.includes(x));
+  function alcanca(req, alvo) {
+    if (req.u.perfil === "super") return true;
+    return alvo.perfil !== "super" && alvo.unidades.length > 0 && dentro(alvo.unidades, req.u.unidades);
+  }
+  function validarUsuario(req, b, novo) {
     if (!cpfValido(b.cpf)) return "CPF inválido.";
     if (!String(b.nome || "").trim()) return "Informe o nome.";
     if (!PERFIS.includes(b.perfil)) return "Perfil inválido.";
-    if (b.perfil !== "admin" && !(Array.isArray(b.unidades) && b.unidades.length && b.unidades.every((x) => UNIDADES[x]))) return "Escolha ao menos uma unidade.";
-    if (novo && (!b.senha || String(b.senha).length < 6)) return "A senha provisória precisa ter pelo menos 6 caracteres.";
-    if (b.senha && String(b.senha).length < 6) return "A senha provisória precisa ter pelo menos 6 caracteres.";
+    if (b.perfil === "super" && req.u.perfil !== "super") return "Só um super usuário pode criar outro super usuário.";
+    if (b.perfil !== "super") {
+      if (!(Array.isArray(b.unidades) && b.unidades.length && b.unidades.every((x) => UNIDADES[x]))) return "Escolha ao menos uma unidade.";
+      if (req.u.perfil !== "super" && !dentro(b.unidades, req.u.unidades)) return "Você só pode dar acesso às suas unidades.";
+    }
+    if ((novo || b.senha) && (!b.senha || String(b.senha).length < 6)) return "A senha provisória precisa ter pelo menos 6 caracteres.";
     return null;
   }
+  const unidadesDoCorpo = (b) => (b.perfil === "super" ? [] : [...new Set(b.unidades)]);
   app.get("/api/cde/usuarios", autenticar, exigirAdmin, ah(async (req, res) => {
     const { rows } = await pool.query("SELECT * FROM cde_usuarios ORDER BY nome");
-    res.json(rows.map(publico));
+    res.json(rows.filter((u) => alcanca(req, u)).map(publico));
   }));
   app.post("/api/cde/usuarios", autenticar, exigirAdmin, ah(async (req, res) => {
     const b = req.body || {};
-    const erro = validarUsuario(b, true);
+    const erro = validarUsuario(req, b, true);
     if (erro) return res.status(400).json({ erro });
     try {
       const { rows } = await pool.query(
         "INSERT INTO cde_usuarios (cpf, nome, senha_hash, perfil, unidades, trocar_senha) VALUES ($1,$2,$3,$4,$5,true) RETURNING *",
-        [soDigitos(b.cpf), String(b.nome).trim().toUpperCase(), await bcrypt.hash(String(b.senha), 10), b.perfil, b.perfil === "admin" ? Object.keys(UNIDADES) : b.unidades]
+        [soDigitos(b.cpf), String(b.nome).trim().toUpperCase(), await bcrypt.hash(String(b.senha), 10), b.perfil, unidadesDoCorpo(b)]
       );
       res.json(publico(rows[0]));
     } catch (e) {
@@ -160,17 +201,28 @@ function registrarCde(app, { ah, JWT_SECRET }) {
       throw e;
     }
   }));
+  async function alvoPermitido(req, res) {
+    const { rows } = await pool.query("SELECT * FROM cde_usuarios WHERE id = $1", [req.params.id]);
+    if (!rows[0]) { res.status(404).json({ erro: "Usuário não encontrado." }); return null; }
+    if (!alcanca(req, rows[0])) { res.status(403).json({ erro: "Este usuário não é da sua unidade." }); return null; }
+    return rows[0];
+  }
   app.put("/api/cde/usuarios/:id", autenticar, exigirAdmin, ah(async (req, res) => {
     const b = req.body || {};
-    const erro = validarUsuario(b, false);
+    const alvo = await alvoPermitido(req, res);
+    if (!alvo) return;
+    const erro = validarUsuario(req, b, false);
     if (erro) return res.status(400).json({ erro });
-    if (req.params.id === req.u.id && (b.perfil !== "admin" || b.ativo === false)) return res.status(400).json({ erro: "Você não pode tirar o seu próprio acesso de administrador." });
+    if (req.params.id === req.u.id && (b.perfil !== req.u.perfil || b.ativo === false)) return res.status(400).json({ erro: "Você não pode mudar o seu próprio perfil nem bloquear o seu acesso." });
+    if (alvo.perfil === "super" && b.perfil !== "super") {
+      const { rows: n } = await pool.query("SELECT count(*)::int AS n FROM cde_usuarios WHERE perfil = 'super' AND ativo AND id <> $1", [alvo.id]);
+      if (!n[0].n) return res.status(400).json({ erro: "Precisa existir pelo menos um super usuário ativo." });
+    }
     const sets = ["cpf=$2", "nome=$3", "perfil=$4", "unidades=$5", "ativo=$6"];
-    const vals = [req.params.id, soDigitos(b.cpf), String(b.nome).trim().toUpperCase(), b.perfil, b.perfil === "admin" ? Object.keys(UNIDADES) : b.unidades, b.ativo !== false];
+    const vals = [req.params.id, soDigitos(b.cpf), String(b.nome).trim().toUpperCase(), b.perfil, unidadesDoCorpo(b), b.ativo !== false];
     if (b.senha) { vals.push(await bcrypt.hash(String(b.senha), 10)); sets.push(`senha_hash=$${vals.length}`, "trocar_senha=true"); }
     try {
       const { rows } = await pool.query(`UPDATE cde_usuarios SET ${sets.join(", ")} WHERE id=$1 RETURNING *`, vals);
-      if (!rows[0]) return res.status(404).json({ erro: "Usuário não encontrado." });
       res.json(publico(rows[0]));
     } catch (e) {
       if (e.code === "23505") return res.status(400).json({ erro: "Este CPF já está cadastrado." });
@@ -179,6 +231,12 @@ function registrarCde(app, { ah, JWT_SECRET }) {
   }));
   app.delete("/api/cde/usuarios/:id", autenticar, exigirAdmin, ah(async (req, res) => {
     if (req.params.id === req.u.id) return res.status(400).json({ erro: "Você não pode excluir o seu próprio usuário." });
+    const alvo = await alvoPermitido(req, res);
+    if (!alvo) return;
+    if (alvo.perfil === "super") {
+      const { rows: n } = await pool.query("SELECT count(*)::int AS n FROM cde_usuarios WHERE perfil = 'super' AND ativo AND id <> $1", [alvo.id]);
+      if (!n[0].n) return res.status(400).json({ erro: "Precisa existir pelo menos um super usuário ativo." });
+    }
     await pool.query("DELETE FROM cde_usuarios WHERE id = $1", [req.params.id]);
     res.status(204).end();
   }));
@@ -188,7 +246,7 @@ function registrarCde(app, { ah, JWT_SECRET }) {
     const { rows } = await pool.query("SELECT colecao, dados FROM cde_docs WHERE unidade = $1", [req.u.unidade]);
     const out = { config: null, colaboradores: [], ocorrencias: [], trocas: [] };
     rows.forEach((r) => { if (r.colecao === "config") out.config = r.dados; else out[r.colecao].push(r.dados); });
-    res.json({ ...out, unidade: req.u.unidade, unidades: req.u.unidades.map((id) => ({ id, nome: UNIDADES[id] })), podeGravar: req.u.perfil !== "consulta", admin: req.u.perfil === "admin", usuario: req.u.nome });
+    res.json({ ...out, unidade: req.u.unidade, unidades: req.u.unidades.map((id) => ({ id, nome: UNIDADES[id] })), podeGravar: req.u.perfil !== "consulta", admin: GERENCIA_USUARIOS.includes(req.u.perfil), perfil: req.u.perfil, usuario: req.u.nome });
   }));
   const gravar = (db, unidade, d, quem) => db.query(
     `INSERT INTO cde_docs (unidade, colecao, id, dados, atualizado_por) VALUES ($1,$2,$3,$4,$5)

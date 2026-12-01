@@ -50,7 +50,7 @@ function render() {
         ${S.modo === "online" && S.unidades.length > 1 ? `<select id="sel-unidade" title="Trocar de unidade">${S.unidades.map((u) => `<option value="${u.id}" ${u.id === S.unidade ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select>` : ""}
       </div>
       <nav>${telasVisiveis().map(([k, t]) => `<button data-tela="${k}" class="${k === tela ? "ativo" : ""}">${t}</button>`).join("")}</nav>
-      <div class="rodape">${S.modo === "online" ? `<div class="quem">${esc(S.usuario)}</div><div class="papel">${S.admin ? "Administrador" : S.podeGravar ? "Gestor" : "Somente consulta"}</div>
+      <div class="rodape">${S.modo === "online" ? `<div class="quem">${esc(S.usuario)}</div><div class="papel">${S.perfil === "super" ? "Super usuário" : S.admin ? "Administrador da unidade" : S.podeGravar ? "Gestor" : "Somente consulta"}</div>
         <div class="flex" style="margin-top:8px"><button class="link claro" data-acao="senha">Alterar senha</button><button class="link claro" data-acao="sair">Sair</button></div>` : "Modo arquivo local"}</div>
     </aside>
     <div class="principal">

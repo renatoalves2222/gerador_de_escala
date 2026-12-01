@@ -158,4 +158,4 @@ function codigoDoDia(colaborador, dataISO, override, ctx) {
   return "F";
 }
 
-module.exports = { REGIMES, GRUPOS_48, mapRegime, precisaConfiguracao, codigoDoDia, codigoBase, grupoNaEscala, grupoRelativo, inicioDoCiclo };
+module.exports = { REGIMES, GRUPOS_48, ancoraParidade, mapRegime, precisaConfiguracao, codigoDoDia, codigoBase, grupoNaEscala, grupoRelativo, inicioDoCiclo };

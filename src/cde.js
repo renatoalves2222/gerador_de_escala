@@ -1,11 +1,15 @@
-// "Controle de Escala" da UPA 24h Jurunas — sistema em arquivo único (public/jurunas.html).
-// O servidor só guarda os dados (coleções config, colaboradores, ocorrencias, trocas) para
-// que fiquem compartilhados entre os usuários. Toda a regra de escala roda no navegador,
-// igual ao arquivo aberto localmente.
+// "Controle de Escala" — sistema único das UPAs Terra Firme e Jurunas (public/escala.html).
+// O servidor guarda os dados de cada unidade (coleções config, colaboradores, ocorrencias,
+// trocas) e os usuários (login por CPF). Toda a regra de escala roda no navegador.
 const path = require("path");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 const { pool } = require("./db");
+const { migrarTerraFirme } = require("./migrar-terra-firme");
 
 const COLECOES = ["config", "colaboradores", "ocorrencias", "trocas"];
+const UNIDADES = { TERRA_FIRME: "UPA Terra Firme", JURUNAS: "UPA Jurunas" };
+const PERFIS = ["admin", "gestor", "consulta"];
 
 async function initCde() {
   await pool.query(`
@@ -17,51 +21,190 @@ async function initCde() {
       atualizado_por text,
       PRIMARY KEY (colecao, id)
     );
+    CREATE TABLE IF NOT EXISTS cde_usuarios (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      cpf text UNIQUE NOT NULL,
+      nome text NOT NULL,
+      senha_hash text NOT NULL,
+      perfil text NOT NULL DEFAULT 'gestor',
+      unidades text[] NOT NULL DEFAULT '{}',
+      trocar_senha boolean NOT NULL DEFAULT true,
+      ativo boolean NOT NULL DEFAULT true,
+      criado_em timestamptz NOT NULL DEFAULT now(),
+      ultimo_acesso timestamptz
+    );
   `);
+  // dados separados por unidade: o que já existia é da Jurunas
+  await pool.query("ALTER TABLE cde_docs ADD COLUMN IF NOT EXISTS unidade text NOT NULL DEFAULT 'JURUNAS'");
+  const { rows: pk } = await pool.query(`
+    SELECT array_agg(a.attname::text ORDER BY a.attname) AS cols FROM pg_index i
+    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+    WHERE i.indrelid = 'cde_docs'::regclass AND i.indisprimary`);
+  if (!(pk[0] && pk[0].cols && pk[0].cols.includes("unidade"))) {
+    await pool.query("ALTER TABLE cde_docs DROP CONSTRAINT IF EXISTS cde_docs_pkey");
+    await pool.query("ALTER TABLE cde_docs ADD PRIMARY KEY (unidade, colecao, id)");
+  }
+  // cópia única dos dados da Terra Firme (tabelas antigas continuam intactas)
+  try { await migrarTerraFirme(); } catch (e) { console.error("Migração Terra Firme falhou (dados antigos intactos):", e); }
 }
 
-function registrarCde(app, { autenticar, ah }) {
-  const pagina = path.join(__dirname, "..", "public", "jurunas.html");
-  app.get(["/jurunas", "/jurunas/"], (req, res) => res.sendFile(pagina));
+const soDigitos = (s) => String(s || "").replace(/\D/g, "");
+function cpfValido(cpf) {
+  const c = soDigitos(cpf);
+  if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
+  const dv = (n) => { let s = 0; for (let i = 0; i < n; i++) s += Number(c[i]) * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+  return dv(9) === Number(c[9]) && dv(10) === Number(c[10]);
+}
 
-  // só gestores da Jurunas (ou administradores) gravam
-  function podeGravar(req, res, next) {
-    const g = req.gestor;
-    if (g.is_admin || g.unidade === "JURUNAS") return next();
-    return res.status(403).json({ erro: "Somente gestores da UPA Jurunas podem alterar estes dados." });
+function registrarCde(app, { ah, JWT_SECRET }) {
+  const pagina = path.join(__dirname, "..", "public", "escala.html");
+  const antiga = path.join(__dirname, "..", "public", "antigo.html");
+  app.get(["/", "/jurunas", "/jurunas/", "/terra-firme", "/terra-firme/"], (req, res) => res.sendFile(pagina));
+  app.get(["/antigo", "/antigo/"], (req, res) => res.sendFile(antiga));
+
+  const assinar = (u, unidade) => jwt.sign({ tipo: "cde", id: u.id, nome: u.nome, perfil: u.perfil, unidades: u.unidades, unidade }, JWT_SECRET, { expiresIn: "12h" });
+
+  function autenticar(req, res, next) {
+    const h = req.headers.authorization || "";
+    const token = h.startsWith("Bearer ") ? h.slice(7) : null;
+    if (!token) return res.status(401).json({ erro: "Não autenticado." });
+    try {
+      const t = jwt.verify(token, JWT_SECRET);
+      if (t.tipo !== "cde" || !UNIDADES[t.unidade]) return res.status(401).json({ erro: "Sessão inválida. Entre novamente." });
+      req.u = t;
+      next();
+    } catch { return res.status(401).json({ erro: "Sessão inválida ou expirada." }); }
   }
+  const podeGravar = (req, res, next) => (req.u.perfil === "consulta" ? res.status(403).json({ erro: "Seu usuário pode só consultar." }) : next());
+  const exigirAdmin = (req, res, next) => (req.u.perfil === "admin" ? next() : res.status(403).json({ erro: "Somente administradores." }));
   function colecaoValida(req, res, next) {
     if (!COLECOES.includes(req.params.colecao)) return res.status(400).json({ erro: "Coleção inválida." });
     next();
   }
 
-  app.get("/api/cde/dados", autenticar, ah(async (req, res) => {
-    const { rows } = await pool.query("SELECT colecao, id, dados FROM cde_docs");
-    const out = { config: null, colaboradores: [], ocorrencias: [], trocas: [] };
-    rows.forEach((r) => {
-      if (r.colecao === "config") out.config = r.dados;
-      else out[r.colecao].push(r.dados);
-    });
-    res.json({ ...out, podeGravar: !!(req.gestor.is_admin || req.gestor.unidade === "JURUNAS"), usuario: req.gestor.nome });
+  // ------------------------------------------------------------ login
+  // CPF + senha. O acesso antigo por e-mail (gestores do gerador) continua valendo
+  // para quem ainda não tem CPF cadastrado: administradores entram e cadastram os CPFs.
+  async function usuarioDoLogin({ cpf, email, senha }) {
+    if (!senha) throw Object.assign(new Error("Informe a senha."), { status: 400 });
+    if (cpf) {
+      const { rows } = await pool.query("SELECT * FROM cde_usuarios WHERE cpf = $1", [soDigitos(cpf)]);
+      const u = rows[0];
+      if (!u || !u.ativo || !(await bcrypt.compare(senha, u.senha_hash))) throw Object.assign(new Error("CPF ou senha incorretos."), { status: 401 });
+      return u;
+    }
+    if (email) {
+      const { rows } = await pool.query("SELECT * FROM gestores WHERE email = $1", [String(email).toLowerCase().trim()]);
+      const g = rows[0];
+      if (!g || !(await bcrypt.compare(senha, g.senha_hash))) throw Object.assign(new Error("E-mail ou senha incorretos."), { status: 401 });
+      return { id: g.id, nome: g.nome, perfil: g.is_admin ? "admin" : "gestor", unidades: g.is_admin ? Object.keys(UNIDADES) : [g.unidade || "TERRA_FIRME"], trocar_senha: false, legado: true };
+    }
+    throw Object.assign(new Error("Informe o CPF."), { status: 400 });
+  }
+  app.post("/api/cde/login", ah(async (req, res) => {
+    const b = req.body || {};
+    let u;
+    try { u = await usuarioDoLogin(b); } catch (e) { return res.status(e.status || 500).json({ erro: e.message }); }
+    const unidades = u.perfil === "admin" ? Object.keys(UNIDADES) : u.unidades.filter((x) => UNIDADES[x]);
+    if (!unidades.length) return res.status(403).json({ erro: "Seu usuário não está ligado a nenhuma unidade. Fale com o administrador." });
+    const unidade = b.unidade || (unidades.length === 1 ? unidades[0] : null);
+    if (!unidade) return res.status(400).json({ erro: "Escolha a unidade." });
+    if (!unidades.includes(unidade)) return res.status(403).json({ erro: `Seu usuário não tem acesso à ${UNIDADES[unidade] || "unidade escolhida"}.` });
+    if (!u.legado) await pool.query("UPDATE cde_usuarios SET ultimo_acesso = now() WHERE id = $1", [u.id]);
+    res.json({ token: assinar({ ...u, unidades }, unidade), trocarSenha: !!u.trocar_senha, legado: !!u.legado });
   }));
-
-  app.put("/api/cde/:colecao/:id", autenticar, podeGravar, colecaoValida, ah(async (req, res) => {
-    const dados = req.body;
-    if (!dados || typeof dados !== "object") return res.status(400).json({ erro: "Dados inválidos." });
-    await pool.query(
-      `INSERT INTO cde_docs (colecao, id, dados, atualizado_por) VALUES ($1,$2,$3,$4)
-       ON CONFLICT (colecao, id) DO UPDATE SET dados = EXCLUDED.dados, atualizado_em = now(), atualizado_por = EXCLUDED.atualizado_por`,
-      [req.params.colecao, req.params.id, JSON.stringify(dados), req.gestor.nome]
-    );
+  app.post("/api/cde/trocar-unidade", autenticar, ah(async (req, res) => {
+    const { unidade } = req.body || {};
+    if (!req.u.unidades.includes(unidade)) return res.status(403).json({ erro: "Sem acesso a esta unidade." });
+    res.json({ token: assinar(req.u, unidade) });
+  }));
+  app.post("/api/cde/senha", autenticar, ah(async (req, res) => {
+    const { atual, nova } = req.body || {};
+    if (!nova || String(nova).length < 6) return res.status(400).json({ erro: "A nova senha precisa ter pelo menos 6 caracteres." });
+    const { rows } = await pool.query("SELECT * FROM cde_usuarios WHERE id = $1", [req.u.id]);
+    const u = rows[0];
+    if (!u) return res.status(400).json({ erro: "Acesso antigo por e-mail: cadastre um CPF para ter senha própria." });
+    if (!(await bcrypt.compare(String(atual || ""), u.senha_hash))) return res.status(401).json({ erro: "Senha atual incorreta." });
+    if (await bcrypt.compare(String(nova), u.senha_hash)) return res.status(400).json({ erro: "A nova senha precisa ser diferente da atual." });
+    await pool.query("UPDATE cde_usuarios SET senha_hash = $1, trocar_senha = false WHERE id = $2", [await bcrypt.hash(String(nova), 10), u.id]);
     res.json({ ok: true });
   }));
 
-  app.delete("/api/cde/:colecao/:id", autenticar, podeGravar, colecaoValida, ah(async (req, res) => {
-    await pool.query("DELETE FROM cde_docs WHERE colecao = $1 AND id = $2", [req.params.colecao, req.params.id]);
+  // ------------------------------------------------------------ usuários (admin)
+  const publico = (u) => ({ id: u.id, cpf: u.cpf, nome: u.nome, perfil: u.perfil, unidades: u.unidades, ativo: u.ativo, trocarSenha: u.trocar_senha, ultimoAcesso: u.ultimo_acesso });
+  function validarUsuario(b, novo) {
+    if (!cpfValido(b.cpf)) return "CPF inválido.";
+    if (!String(b.nome || "").trim()) return "Informe o nome.";
+    if (!PERFIS.includes(b.perfil)) return "Perfil inválido.";
+    if (b.perfil !== "admin" && !(Array.isArray(b.unidades) && b.unidades.length && b.unidades.every((x) => UNIDADES[x]))) return "Escolha ao menos uma unidade.";
+    if (novo && (!b.senha || String(b.senha).length < 6)) return "A senha provisória precisa ter pelo menos 6 caracteres.";
+    if (b.senha && String(b.senha).length < 6) return "A senha provisória precisa ter pelo menos 6 caracteres.";
+    return null;
+  }
+  app.get("/api/cde/usuarios", autenticar, exigirAdmin, ah(async (req, res) => {
+    const { rows } = await pool.query("SELECT * FROM cde_usuarios ORDER BY nome");
+    res.json(rows.map(publico));
+  }));
+  app.post("/api/cde/usuarios", autenticar, exigirAdmin, ah(async (req, res) => {
+    const b = req.body || {};
+    const erro = validarUsuario(b, true);
+    if (erro) return res.status(400).json({ erro });
+    try {
+      const { rows } = await pool.query(
+        "INSERT INTO cde_usuarios (cpf, nome, senha_hash, perfil, unidades, trocar_senha) VALUES ($1,$2,$3,$4,$5,true) RETURNING *",
+        [soDigitos(b.cpf), String(b.nome).trim().toUpperCase(), await bcrypt.hash(String(b.senha), 10), b.perfil, b.perfil === "admin" ? Object.keys(UNIDADES) : b.unidades]
+      );
+      res.json(publico(rows[0]));
+    } catch (e) {
+      if (e.code === "23505") return res.status(400).json({ erro: "Este CPF já está cadastrado." });
+      throw e;
+    }
+  }));
+  app.put("/api/cde/usuarios/:id", autenticar, exigirAdmin, ah(async (req, res) => {
+    const b = req.body || {};
+    const erro = validarUsuario(b, false);
+    if (erro) return res.status(400).json({ erro });
+    if (req.params.id === req.u.id && (b.perfil !== "admin" || b.ativo === false)) return res.status(400).json({ erro: "Você não pode tirar o seu próprio acesso de administrador." });
+    const sets = ["cpf=$2", "nome=$3", "perfil=$4", "unidades=$5", "ativo=$6"];
+    const vals = [req.params.id, soDigitos(b.cpf), String(b.nome).trim().toUpperCase(), b.perfil, b.perfil === "admin" ? Object.keys(UNIDADES) : b.unidades, b.ativo !== false];
+    if (b.senha) { vals.push(await bcrypt.hash(String(b.senha), 10)); sets.push(`senha_hash=$${vals.length}`, "trocar_senha=true"); }
+    try {
+      const { rows } = await pool.query(`UPDATE cde_usuarios SET ${sets.join(", ")} WHERE id=$1 RETURNING *`, vals);
+      if (!rows[0]) return res.status(404).json({ erro: "Usuário não encontrado." });
+      res.json(publico(rows[0]));
+    } catch (e) {
+      if (e.code === "23505") return res.status(400).json({ erro: "Este CPF já está cadastrado." });
+      throw e;
+    }
+  }));
+  app.delete("/api/cde/usuarios/:id", autenticar, exigirAdmin, ah(async (req, res) => {
+    if (req.params.id === req.u.id) return res.status(400).json({ erro: "Você não pode excluir o seu próprio usuário." });
+    await pool.query("DELETE FROM cde_usuarios WHERE id = $1", [req.params.id]);
     res.status(204).end();
   }));
 
-  // vários documentos de uma vez (importação de planilha / restauração de backup)
+  // ------------------------------------------------------------ dados da unidade
+  app.get("/api/cde/dados", autenticar, ah(async (req, res) => {
+    const { rows } = await pool.query("SELECT colecao, dados FROM cde_docs WHERE unidade = $1", [req.u.unidade]);
+    const out = { config: null, colaboradores: [], ocorrencias: [], trocas: [] };
+    rows.forEach((r) => { if (r.colecao === "config") out.config = r.dados; else out[r.colecao].push(r.dados); });
+    res.json({ ...out, unidade: req.u.unidade, unidades: req.u.unidades.map((id) => ({ id, nome: UNIDADES[id] })), podeGravar: req.u.perfil !== "consulta", admin: req.u.perfil === "admin", usuario: req.u.nome });
+  }));
+  const gravar = (db, unidade, d, quem) => db.query(
+    `INSERT INTO cde_docs (unidade, colecao, id, dados, atualizado_por) VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (unidade, colecao, id) DO UPDATE SET dados = EXCLUDED.dados, atualizado_em = now(), atualizado_por = EXCLUDED.atualizado_por`,
+    [unidade, d.colecao, String(d.id), JSON.stringify(d.dados), quem]
+  );
+  app.put("/api/cde/:colecao/:id", autenticar, podeGravar, colecaoValida, ah(async (req, res) => {
+    if (!req.body || typeof req.body !== "object") return res.status(400).json({ erro: "Dados inválidos." });
+    await gravar(pool, req.u.unidade, { colecao: req.params.colecao, id: req.params.id, dados: req.body }, req.u.nome);
+    res.json({ ok: true });
+  }));
+  app.delete("/api/cde/:colecao/:id", autenticar, podeGravar, colecaoValida, ah(async (req, res) => {
+    await pool.query("DELETE FROM cde_docs WHERE unidade = $1 AND colecao = $2 AND id = $3", [req.u.unidade, req.params.colecao, req.params.id]);
+    res.status(204).end();
+  }));
+  // vários documentos de uma vez (importação de planilha / restauração de cópia)
   app.post("/api/cde/lote", autenticar, podeGravar, ah(async (req, res) => {
     const { substituir, docs } = req.body || {};
     if (!Array.isArray(docs)) return res.status(400).json({ erro: "Envie a lista de documentos." });
@@ -69,14 +212,8 @@ function registrarCde(app, { autenticar, ah }) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      if (substituir) await client.query("DELETE FROM cde_docs");
-      for (const d of docs) {
-        await client.query(
-          `INSERT INTO cde_docs (colecao, id, dados, atualizado_por) VALUES ($1,$2,$3,$4)
-           ON CONFLICT (colecao, id) DO UPDATE SET dados = EXCLUDED.dados, atualizado_em = now(), atualizado_por = EXCLUDED.atualizado_por`,
-          [d.colecao, String(d.id), JSON.stringify(d.dados), req.gestor.nome]
-        );
-      }
+      if (substituir) await client.query("DELETE FROM cde_docs WHERE unidade = $1", [req.u.unidade]);
+      for (const d of docs) await gravar(client, req.u.unidade, d, req.u.nome);
       await client.query("COMMIT");
     } catch (e) {
       await client.query("ROLLBACK");
@@ -88,4 +225,4 @@ function registrarCde(app, { autenticar, ah }) {
   }));
 }
 
-module.exports = { initCde, registrarCde };
+module.exports = { initCde, registrarCde, cpfValido };

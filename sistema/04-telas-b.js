@@ -47,9 +47,11 @@ function ligarPlantaoCampos(raiz, pref, aoMudar) {
   tur.onchange = () => aoMudar && aoMudar();
 }
 const lerPlantao = (raiz, pref) => ({ periodo: val(`#${pref}-periodo`, raiz), turno: val(`#${pref}-turno`, raiz), horario: up(val(`#${pref}-horario`, raiz)) });
-function previaPlantoes(p, desde, n = 5) {
-  const fer = feriadosSet(), out = [];
-  for (let d = desde, k = 0; out.length < n && k < 120; d = D.soma(d, 1), k++) if (trabalhaTurno(p.turno, d, fer)) out.push(d);
+// âncora do 12x36 contínuo: o Ímpar/Par escolhido vale para o período (ou a data) de referência
+function comAncora(p, ref) { return { ...p, ancora: regraContinua() && (p.turno === "IMPAR" || p.turno === "PAR") ? ancoraPara(p.turno, ref) : "" }; }
+function previaPlantoes(p, desde, n = 5, ref) {
+  const fer = feriadosSet(), out = [], pa = comAncora(p, ref || desde);
+  for (let d = desde, k = 0; out.length < n && k < 120; d = D.soma(d, 1), k++) if (trabalhaTurno(pa.turno, d, fer, pa.ancora)) out.push(d);
   return out.length ? out.map((d) => `<span class="selo" style="background:var(--claro)">${SEMANA[D.dow(d)]} ${D.brc(d)}</span>`).join(" ") : `<span class="fraco">—</span>`;
 }
 
@@ -259,6 +261,7 @@ function modalColaborador(c0) {
   const ro = !S.podeGravar;
   const funcs = [...new Set(S.dados.colaboradores.map((x) => x.funcao).filter(Boolean))].sort();
   const sups = [...new Set(S.dados.colaboradores.map((x) => x.supervisor).filter(Boolean))].sort();
+  const refCo = periodoAtual(S.offsetPeriodo).ini;
   const m = abrirModal(`
     <div class="entre"><h3>${c.id ? esc(c.nome) : "Novo colaborador"}</h3><button class="btn peq" data-acao="fechar">✕</button></div>
     <div class="linha-form">
@@ -269,7 +272,8 @@ function modalColaborador(c0) {
       ${campo("Setor", `<select id="co-setor">${opcoes(cfg().setores, c.setor)}</select>`)}
       ${campo("Supervisor", `<input id="co-sup" list="dl-sup" value="${esc(c.supervisor || "")}"><datalist id="dl-sup">${sups.map((f) => `<option value="${esc(f)}">`).join("")}</datalist>`)}
       ${campo("Ordem na escala", `<input id="co-ordem" type="number" value="${esc(c.ordem ?? "")}">`)}
-      ${htmlPlantaoCampos({ periodo: c.periodo, turno: c.turno, horario: c.horario }, "co")}
+      ${htmlPlantaoCampos({ periodo: c.periodo, turno: c.ancora && regraContinua() ? turnoExibido(c.ancora, refCo) : c.turno, horario: c.horario }, "co")}
+      ${regraContinua() ? `<div class="fraco" style="grid-column:1/-1;font-size:12px;margin-top:-6px">12x36 desta unidade alterna dia sim, dia não sem quebra entre os meses: o Ímpar/Par vale para o período de ${D.br(refCo)} a ${D.br(D.soma(D.somaMes(refCo, 1), -1))}.</div>` : ""}
       ${campo("Fim do período de experiência", `<input type="date" id="co-exp" value="${esc(c.fimExperiencia || "")}">`)}
       ${campo("Última medida disciplinar", `<input type="date" id="co-med" value="${esc(c.medidaDisciplinar || "")}">`)}
       <label style="display:flex;gap:8px;align-items:center;align-self:end"><input type="checkbox" id="co-ativo" ${c.ativo !== false ? "checked" : ""}> Ativo</label>
@@ -279,17 +283,17 @@ function modalColaborador(c0) {
     <div class="entre mt"><div>${c.id && !ro ? `<button class="btn perigo" data-acao="excluir">Excluir</button>` : ""}</div>
       <div class="flex"><button class="btn" data-acao="fechar">Fechar</button>${ro ? "" : `<button class="btn pri" data-acao="salvar">Salvar</button>`}</div></div>`, true);
   if (ro) $$("input,select", m).forEach((e) => (e.disabled = true));
-  const previa = () => { $("#co-previa", m).innerHTML = previaPlantoes(lerPlantao(m, "co"), D.hoje()); };
+  const previa = () => { $("#co-previa", m).innerHTML = previaPlantoes(lerPlantao(m, "co"), D.hoje(), 5, refCo); };
   ligarPlantaoCampos(m, "co", previa);
   previa();
   acoes({
     fechar: fecharModal,
     salvar: async () => {
-      const p = lerPlantao(m, "co");
+      const p = comAncora(lerPlantao(m, "co"), refCo);
       const doc = {
         ...c, id: c.id || uid("co"), nome: up(val("#co-nome", m)), matricula: val("#co-mat", m), registro: up(val("#co-reg", m)), funcao: up(val("#co-func", m)),
         setor: val("#co-setor", m), supervisor: up(val("#co-sup", m)), ordem: val("#co-ordem", m) === "" ? "" : Number(val("#co-ordem", m)),
-        periodo: p.periodo, turno: p.turno, horario: p.horario, fimExperiencia: val("#co-exp", m), medidaDisciplinar: val("#co-med", m), ativo: val("#co-ativo", m),
+        periodo: p.periodo, turno: p.turno, ancora: p.ancora, horario: p.horario, fimExperiencia: val("#co-exp", m), medidaDisciplinar: val("#co-med", m), ativo: val("#co-ativo", m),
       };
       if (!doc.nome) return toast("Informe o nome.", true);
       if (doc.matricula && S.dados.colaboradores.some((x) => x.id !== doc.id && String(x.matricula) === doc.matricula)) return toast(`A matrícula ${doc.matricula} já está cadastrada.`, true);
@@ -323,7 +327,7 @@ VIEWS.ocorrencias = {
       <label class="flex" style="gap:6px"><input type="checkbox" id="oc-periodo" ${ocSoPeriodo ? "checked" : ""}> Somente o período ${D.brc(per.ini)} a ${D.brc(per.fim)}</label>
       ${S.podeGravar ? `<div class="flex"><button class="btn" data-acao="mudanca">⇄ Mudança de plantão</button><button class="btn pri" data-acao="nova">+ Lançar ocorrência</button></div>` : ""}
     </div>
-    <div class="card mb" style="font-size:12.5px"><b>Códigos:</b> ${cfg().legenda.filter((l) => !["PD", "PN", "F"].includes(l.codigo)).map((l) => `${chipCodigo(l.codigo)} ${esc(l.descricao)}`).join(" &nbsp; ")}
+    <div class="card mb" style="font-size:12.5px"><b>Códigos:</b> ${cfg().legenda.filter((l) => !["PD", "PN", "F", "PD48", "PN48", "EXP", "EXP4"].includes(l.codigo)).map((l) => `${chipCodigo(l.codigo)} ${esc(l.descricao)}`).join(" &nbsp; ")}
       <div class="fraco" style="margin-top:4px">Uma ocorrência de vários dias (ex.: férias de 30 dias) é lançada de uma vez. A mudança de plantão vale a partir da data informada e não altera os meses anteriores.</div></div>
     ${lista.length ? `<div class="card" style="padding:0"><div class="rolagem"><table class="lista">
       <tr><th>Tipo</th><th>Colaborador</th><th>Datas</th><th>Detalhe</th><th>Observação</th><th></th></tr>
@@ -354,7 +358,7 @@ function modalOcorrencia(o0) {
   if (!o.fim) o.fim = o.inicio;
   const lista = colabsAtivos();
   if (o.colaboradorId && !lista.some((c) => c.id === o.colaboradorId)) lista.unshift(colabPorId(o.colaboradorId));
-  const cods = cfg().legenda.filter((l) => !["PD", "PN"].includes(l.codigo)).map((l) => [l.codigo, `${l.codigo} — ${l.descricao}`]);
+  const cods = cfg().legenda.filter((l) => !["PD", "PN", "PD48", "PN48", "EXP", "EXP4"].includes(l.codigo)).map((l) => [l.codigo, `${l.codigo} — ${l.descricao}`]);
   const m = abrirModal(`
     <div class="entre"><h3>${o.id ? "Editar ocorrência" : "Lançar ocorrência"}</h3><button class="btn peq" data-acao="fechar">✕</button></div>
     <div class="linha-form" style="grid-template-columns:1fr 1fr">
@@ -407,7 +411,7 @@ function modalMudanca(m0) {
   const atualizar = () => {
     const c = colabPorId(val("#mu-colab", m)), d = val("#mu-data", m) || D.hoje();
     $("#mu-atual", m).innerHTML = c ? `Plantão antes de ${D.br(d)}: <b>${esc(rotuloPlantao(plantaoEm(c, D.soma(d, -1))))}</b>` : "";
-    $("#mu-previa", m).innerHTML = previaPlantoes(lerPlantao(m, "mu"), d);
+    $("#mu-previa", m).innerHTML = previaPlantoes(lerPlantao(m, "mu"), d, 5, d);
   };
   ligarPlantaoCampos(m, "mu", atualizar);
   $("#mu-colab", m).addEventListener("change", () => {
@@ -422,7 +426,7 @@ function modalMudanca(m0) {
   acoes({
     fechar: fecharModal,
     salvar: async () => {
-      const p = lerPlantao(m, "mu");
+      const p = comAncora(lerPlantao(m, "mu"), val("#mu-data", m) || D.hoje());
       const doc = { ...mu, id: mu.id || uid("mu"), tipo: "MUDANCA", colaboradorId: val("#mu-colab", m), aPartir: val("#mu-data", m), ...p, motivo: val("#mu-motivo", m), criadoEm: mu.criadoEm || new Date().toISOString() };
       if (!doc.colaboradorId) return toast("Escolha o colaborador.", true);
       if (!doc.aPartir) return toast("Informe a data.", true);
@@ -484,6 +488,9 @@ function lerCamposCfg() {
   r.unidade = up(val("#cf-unidade")); r.tituloEscala = up(val("#cf-titulo")); r.diaInicio = Math.min(28, Math.max(1, Number(val("#cf-dia")) || 21));
   PERIODOS.forEach((p) => (r.horarios[p] = up(val(`#cf-h-${p}`))));
   r.horasPorPlantao = Number(val("#cf-horas")) || 12; r.obs = up(val("#cf-obs"));
+  const regraAntes = r.regra12x36 || "dia_mes";
+  r.regra12x36 = val("#cf-regra") || "dia_mes"; r.codigosSimples = val("#cf-codigos") !== "0";
+  if (regraAntes !== r.regra12x36) r._regraMudou = true;
   r.assinaturas = [0, 1, 2].map((i) => up(val(`#cf-ass-${i}`)));
   $$("[data-leg]").forEach((row) => { const i = Number(row.dataset.leg); const l = r.legenda[i]; if (!l.fixo) { l.codigo = up(val(".lc", row)); } l.descricao = up(val(".ld", row)); l.fundo = val(".lf", row).toUpperCase(); l.texto = val(".lt", row).toUpperCase(); });
   $$("[data-fer]").forEach((row) => { const i = Number(row.dataset.fer); r.feriados[i] = { data: val(".fd", row), descricao: up(val(".fn", row)) }; });
@@ -506,6 +513,8 @@ VIEWS.config = {
         ${campo("Título da escala", `<input id="cf-titulo" value="${esc(r.tituloEscala)}">`, "grid-column:1/-1")}
         ${campo("Dia de início do período", `<input id="cf-dia" type="number" min="1" max="28" value="${esc(r.diaInicio)}">`)}
         ${campo("Horas por plantão (12x36 / 12x48)", `<input id="cf-horas" type="number" value="${esc(r.horasPorPlantao)}">`)}
+        ${campo("Regra do 12x36", `<select id="cf-regra">${opcoes([["dia_mes", "Ímpar/Par pelo dia do mês (ímpar trabalha 31 e 1)"], ["continua", "Alterna sem parar entre os meses"]], r.regra12x36 || "dia_mes")}</select>`, "grid-column:1/-1")}
+        ${campo("Códigos de plantão", `<select id="cf-codigos">${opcoes([["1", "PD/PN para todos"], ["0", "PD48/PN48 no 12x48, EXP no administrativo, EXP4 no parcial"]], r.codigosSimples === false ? "0" : "1")}</select>`, "grid-column:1/-1")}
         ${PERIODOS.map((p) => campo(`Horário ${p.toLowerCase()}`, `<input id="cf-h-${p}" value="${esc(r.horarios[p])}">`)).join("")}
         ${campo("OBS (rodapé da escala)", `<textarea id="cf-obs" rows="2">${esc(r.obs)}</textarea>`, "grid-column:1/-1")}
         ${[0, 1, 2].map((i) => campo(`Assinatura ${i + 1}`, `<input id="cf-ass-${i}" value="${esc(r.assinaturas[i] || "")}">`)).join("")}
@@ -575,6 +584,8 @@ VIEWS.config = {
         const sumiu = [...usados].filter((c) => !cods.includes(c));
         if (sumiu.length) return toast(`O código ${sumiu.join(", ")} tem ocorrências lançadas e não pode sair da legenda.`, true);
         const antes = S.dados.config;
+        if (r._regraMudou && !(await confirmar("Você mudou a regra do 12x36. Os plantões ímpar/par de todos os colaboradores 12x36 passam a ser calculados pela nova regra. Confirma?", "Mudar a regra"))) return;
+        delete r._regraMudou;
         S.dados.config = completarConfig(clonar(r));
         if (await tentar(salvarConfig, "Configurações salvas.")) { rascunhoCfg = null; render(); } else S.dados.config = antes;
       },
@@ -604,4 +615,102 @@ function baixarArquivoComDados() {
   const json = JSON.stringify(S.dados).replace(/</g, "\\u003c");
   const html = HTML_BASE.replace(/(<script id="dados-embutidos" type="application\/json">)[\s\S]*?(<\/script>)/, (_, a, b) => a + json + b);
   baixar(new Blob(["<!DOCTYPE html>\n" + html], { type: "text/html" }), `controle-escala-jurunas-${D.hoje()}.html`);
+}
+
+// =====================================================================
+// USUÁRIOS (administrador) — login por CPF e senha
+// =====================================================================
+const fmtCPF = (v) => { const d = String(v || "").replace(/\D/g, "").slice(0, 11); return d.replace(/^(\d{3})(\d)/, "$1.$2").replace(/^(\d{3})\.(\d{3})(\d)/, "$1.$2.$3").replace(/\.(\d{3})(\d)/, ".$1-$2"); };
+function cpfOk(v) {
+  const c = String(v || "").replace(/\D/g, "");
+  if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
+  const dv = (n) => { let s = 0; for (let i = 0; i < n; i++) s += Number(c[i]) * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+  return dv(9) === Number(c[9]) && dv(10) === Number(c[10]);
+}
+function mascaraCPF(inp) { inp.addEventListener("input", () => { inp.value = fmtCPF(inp.value); }); }
+const NOMES_UNIDADE = { TERRA_FIRME: "UPA Terra Firme", JURUNAS: "UPA Jurunas" };
+const PERFIL_TXT = { admin: "Administrador (todas as unidades)", gestor: "Gestor (lança e altera)", consulta: "Somente consulta" };
+let listaUsuarios = null;
+VIEWS.usuarios = {
+  html() {
+    if (!listaUsuarios) { setTimeout(() => carregarUsuarios(), 0); return `<div class="vazio">Carregando usuários…</div>`; }
+    return `
+    <div class="entre mb"><p class="muted" style="margin:0;max-width:720px">Cada pessoa entra com o <b>CPF</b> e a senha, e escolhe a unidade no login. A senha provisória que você define aqui é trocada pela própria pessoa no primeiro acesso.</p>
+      <button class="btn pri" data-acao="novo">+ Novo usuário</button></div>
+    ${listaUsuarios.length ? `<div class="card" style="padding:0"><div class="rolagem"><table class="lista">
+      <tr><th>Nome</th><th>CPF</th><th>Perfil</th><th>Unidades</th><th>Situação</th><th>Último acesso</th><th></th></tr>
+      ${listaUsuarios.map((u) => `<tr class="${u.ativo ? "" : "inativo"}"><td><b>${esc(u.nome)}</b></td><td class="mono">${fmtCPF(u.cpf)}</td><td>${esc(PERFIL_TXT[u.perfil] || u.perfil)}</td>
+        <td>${u.unidades.map((x) => selo(NOMES_UNIDADE[x] || x, x === "JURUNAS" ? "#2F56B0" : "#1E8E4E")).join(" ")}</td>
+        <td>${!u.ativo ? selo("bloqueado", "#C62828") : u.trocarSenha ? selo("aguardando 1º acesso", "#E08A00") : selo("ativo", "#1E8E4E")}</td>
+        <td class="muted">${u.ultimoAcesso ? D.br(u.ultimoAcesso.slice(0, 10)) : "—"}</td>
+        <td><button class="btn peq" data-acao="editar" data-id="${u.id}">Editar</button></td></tr>`).join("")}
+    </table></div></div>` : `<div class="vazio">Nenhum usuário com CPF ainda. Comece cadastrando o seu.</div>`}`;
+  },
+  ligar() {
+    acoes({ novo: () => modalUsuario({ perfil: "gestor", unidades: S.unidade ? [S.unidade] : [], ativo: true }), editar: (b) => modalUsuario(listaUsuarios.find((u) => u.id === b.dataset.id)) }, $("#conteudo"));
+  },
+};
+async function carregarUsuarios() {
+  const ok = await tentar(async () => { listaUsuarios = await Armazem.api("/api/cde/usuarios"); });
+  if (!ok) listaUsuarios = [];
+  if (S.tela === "usuarios") render();
+}
+function modalUsuario(u0) {
+  const u = { ...u0 };
+  const m = abrirModal(`
+    <div class="entre"><h3>${u.id ? esc(u.nome) : "Novo usuário"}</h3><button class="btn peq" data-acao="fechar">✕</button></div>
+    <div class="linha-form" style="grid-template-columns:1fr 1fr">
+      ${campo("Nome", `<input id="us-nome" value="${esc(u.nome || "")}">`, "grid-column:1/-1")}
+      ${campo("CPF", `<input id="us-cpf" inputmode="numeric" value="${fmtCPF(u.cpf || "")}" placeholder="000.000.000-00">`)}
+      ${campo(u.id ? "Nova senha provisória (deixe vazio para manter)" : "Senha provisória", `<input id="us-senha" type="text" autocomplete="off" placeholder="mínimo 6 caracteres">`)}
+      ${campo("Perfil", `<select id="us-perfil">${opcoes(Object.entries(PERFIL_TXT), u.perfil)}</select>`, "grid-column:1/-1")}
+      <div id="us-unidades" style="grid-column:1/-1"><label class="campo">Unidades que pode acessar</label>
+        <div class="flex">${Object.entries(NOMES_UNIDADE).map(([k, n]) => `<label class="flex" style="gap:6px;border:1px solid var(--linha);border-radius:8px;padding:8px 12px"><input type="checkbox" value="${k}" ${u.unidades.includes(k) ? "checked" : ""}> ${n}</label>`).join("")}</div></div>
+      ${u.id ? `<label style="grid-column:1/-1;display:flex;gap:8px;align-items:center"><input type="checkbox" id="us-ativo" ${u.ativo ? "checked" : ""}> Acesso liberado</label>` : ""}
+    </div>
+    <div class="entre mt"><div>${u.id ? `<button class="btn perigo" data-acao="excluir">Excluir</button>` : ""}</div>
+      <div class="flex"><button class="btn" data-acao="fechar">Cancelar</button><button class="btn pri" data-acao="salvar">Salvar</button></div></div>`);
+  mascaraCPF($("#us-cpf", m));
+  const per = $("#us-perfil", m), un = $("#us-unidades", m);
+  const mostra = () => { un.style.display = per.value === "admin" ? "none" : ""; };
+  per.onchange = mostra; mostra();
+  acoes({
+    fechar: fecharModal,
+    salvar: async () => {
+      const body = { nome: val("#us-nome", m), cpf: val("#us-cpf", m), perfil: per.value, unidades: $$("#us-unidades input:checked", m).map((x) => x.value), senha: val("#us-senha", m), ativo: u.id ? val("#us-ativo", m) : true };
+      if (!body.nome) return toast("Informe o nome.", true);
+      if (!cpfOk(body.cpf)) return toast("CPF inválido.", true);
+      if (body.perfil !== "admin" && !body.unidades.length) return toast("Marque ao menos uma unidade.", true);
+      if ((!u.id || body.senha) && body.senha.length < 6) return toast("A senha provisória precisa ter pelo menos 6 caracteres.", true);
+      const ok = await tentar(async () => { await Armazem.api(u.id ? `/api/cde/usuarios/${u.id}` : "/api/cde/usuarios", { method: u.id ? "PUT" : "POST", body: JSON.stringify(body) }); },
+        u.id ? "Usuário atualizado." : `Usuário criado. Passe o CPF e a senha provisória para ${body.nome.split(" ")[0]}.`);
+      if (ok) { fecharModal(); listaUsuarios = null; render(); }
+    },
+    excluir: async () => {
+      if (!(await confirmar(`Excluir o usuário ${esc(u.nome)}? Ele não vai mais conseguir entrar.`, "Excluir"))) return;
+      if (await tentar(() => Armazem.api(`/api/cde/usuarios/${u.id}`, { method: "DELETE" }), "Usuário excluído.")) { listaUsuarios = null; render(); }
+    },
+  }, m);
+}
+function modalSenha(obrigatorio) {
+  const m = abrirModal(`
+    <div class="entre"><h3>${obrigatorio ? "Crie a sua senha" : "Alterar senha"}</h3>${obrigatorio ? "" : `<button class="btn peq" data-acao="fechar">✕</button>`}</div>
+    ${obrigatorio ? `<p class="muted" style="margin-top:0">Este é o seu primeiro acesso. Troque a senha provisória por uma senha só sua.</p>` : ""}
+    <form id="form-senha"><div class="linha-form" style="grid-template-columns:1fr">
+      ${campo("Senha atual" + (obrigatorio ? " (a provisória)" : ""), `<input type="password" id="se-atual" autocomplete="current-password">`)}
+      ${campo("Nova senha (mínimo 6 caracteres)", `<input type="password" id="se-nova" autocomplete="new-password">`)}
+      ${campo("Repita a nova senha", `<input type="password" id="se-nova2" autocomplete="new-password">`)}
+    </div>
+    <div class="flex mt" style="justify-content:flex-end">${obrigatorio ? `<button class="btn" type="button" data-acao="sair">Sair</button>` : `<button class="btn" type="button" data-acao="fechar">Cancelar</button>`}<button class="btn pri" type="submit">Salvar senha</button></div></form>`);
+  if (obrigatorio) { const bg = $("#modal-bg"); const novo = bg.cloneNode(true); novo.dataset.fixo = "1"; bg.replaceWith(novo); }
+  const mm = $("#modal-bg .modal");
+  acoes({ fechar: fecharModal, sair: () => { try { sessionStorage.removeItem("cde_token"); } catch (e) { /* ignora */ } location.reload(); } }, mm);
+  $("#form-senha", mm).onsubmit = async (e) => {
+    e.preventDefault();
+    const nova = $("#se-nova", mm).value;
+    if (nova.length < 6) return toast("A nova senha precisa ter pelo menos 6 caracteres.", true);
+    if (nova !== $("#se-nova2", mm).value) return toast("As duas senhas novas não são iguais.", true);
+    if (await tentar(() => Armazem.api("/api/cde/senha", { method: "POST", body: JSON.stringify({ atual: $("#se-atual", mm).value, nova }) }), "Senha alterada.")) { fecharModal(); if (obrigatorio && typeof obrigatorio === "function") obrigatorio(); }
+  };
+  setTimeout(() => { const a = $("#se-atual", mm); if (a) a.focus(); }, 0);
 }

@@ -300,11 +300,11 @@ async function planilhaCadastro() {
   ws.columns = CAD_COLS.map(([h, w]) => ({ header: h, width: w }));
   ws.getRow(1).eachCell((c) => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: argb(NAVY) } }; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; });
   ws.getRow(1).height = 30;
-  const listas = { A: cfg().setores, B: PERIODOS, C: ["12x36", "12x48", "ADM"], D: ["IMPAR", "PAR", "A", "B", "C", "SEGSEX"], E: ["SIM", "NÃO"] };
+  const listas = { A: cfg().setores, B: PERIODOS, C: ["12x36", "12x48", "ADM"], D: ["IMPAR", "PAR", "A", "B", "C", "SEGSEX", "SEGSEX4"], E: ["SIM", "NÃO"] };
   Object.entries(listas).forEach(([col, vals]) => vals.forEach((v, i) => (wl.getCell(`${col}${i + 1}`).value = v)));
   const ref = (col) => [`LISTAS!$${col}$1:$${col}$${listas[col].length}`];
   const existentes = S.dados.colaboradores.filter((c) => !S.setor || c.setor === S.setor).sort(ordenarColab);
-  existentes.forEach((c) => ws.addRow([c.nome, c.matricula || "", c.registro || "", c.funcao || "", c.setor || "", c.supervisor || "", c.periodo || "", jornadaDoTurno(c.turno) || "", c.turno || "", c.horario || "", c.ordem ?? "", c.fimExperiencia ? D.br(c.fimExperiencia) : "", c.ativo === false ? "NÃO" : "SIM"]));
+  existentes.forEach((c) => ws.addRow([c.nome, c.matricula || "", c.registro || "", c.funcao || "", c.setor || "", c.supervisor || "", c.periodo || "", jornadaDoTurno(c.turno) || "", plantaoEm({ ...c, id: "" }, periodoAtual(S.offsetPeriodo).ini).turno || "", c.horario || "", c.ordem ?? "", c.fimExperiencia ? D.br(c.fimExperiencia) : "", c.ativo === false ? "NÃO" : "SIM"]));
   const ate = Math.max(300, existentes.length + 100);
   const dv = (lista) => ({ type: "list", allowBlank: true, formulae: lista, showErrorMessage: true, errorTitle: "Valor inválido", error: "Escolha um valor da lista." });
   for (let r = 2; r <= ate; r++) {
@@ -323,7 +323,8 @@ async function planilhaCadastro() {
     ["5. JORNADA e TURNO:"],
     ["     12x36 → turno IMPAR (trabalha nos dias ímpares do mês) ou PAR (dias pares). Em mês de 31 dias o ÍMPAR trabalha dia 31 e dia 1."],
     ["     12x48 → turno A, B ou C (um dia de trabalho a cada três)."],
-    ["     ADM → turno SEGSEX (segunda a sexta, sem feriados). Período ADMINISTRATIVO."],
+    ["     ADM → turno SEGSEX (segunda a sexta, sem feriados) ou SEGSEX4 (parcial 4h). Período ADMINISTRATIVO."],
+    ...(regraContinua() ? [["     Nesta unidade o 12x36 alterna dia sim, dia não sem quebra entre os meses: IMPAR/PAR vale para o período atual da escala."]] : []),
     ["6. HORÁRIO: deixe vazio para usar o horário padrão do período (Configurações). Ex.: 07:00 ÀS 19:00."],
     ["7. ORDEM: posição do colaborador na escala (opcional). FIM DA EXPERIÊNCIA: dd/mm/aaaa (opcional)."],
     ["8. ATIVO: SIM ou NÃO."],
@@ -337,6 +338,7 @@ async function planilhaCadastro() {
 // ---------------------------------------------------------------- Importação
 function lerTurno(jor, tur, per) {
   let j = norm(jor).replace(/\s/g, ""), t = norm(tur).replace(/[\s-]/g, ""), p = norm(per);
+  if (j.startsWith("PARC") || t === "SEGSEX4" || t.startsWith("PARC")) return { periodo: "ADMINISTRATIVO", turno: "SEGSEX4" };
   if (j.startsWith("ADM") || j.includes("SEG") || t === "SEGSEX" || t === "SEGASEX" || p.startsWith("ADM")) return { periodo: "ADMINISTRATIVO", turno: "SEGSEX" };
   if (t === "I" || t === "IMP") t = "IMPAR"; if (t === "P") t = "PAR";
   if (!j && t) j = ["IMPAR", "PAR"].includes(t) ? "12X36" : ["A", "B", "C"].includes(t) ? "12X48" : "";
@@ -381,7 +383,7 @@ async function importarPlanilha(arquivo) {
     validos.push({
       novo: !existente,
       doc: { ...(existente || {}), id: existente ? existente.id : uid("co"), nome, matricula, registro: up(txt("registro")), funcao: up(txt("funcao")), setor, supervisor: up(txt("supervisor")),
-        periodo: pl.periodo, turno: pl.turno, horario: up(txt("horario")), ordem: Number.isNaN(ordem) ? "" : ordem, fimExperiencia: exp || "", medidaDisciplinar: (existente || {}).medidaDisciplinar || "",
+        periodo: pl.periodo, turno: pl.turno, ancora: comAncora(pl, periodoAtual(S.offsetPeriodo).ini).ancora, horario: up(txt("horario")), ordem: Number.isNaN(ordem) ? "" : ordem, fimExperiencia: exp || "", medidaDisciplinar: (existente || {}).medidaDisciplinar || "",
         ativo: !["NAO", "N", "INATIVO", "FALSE", "0"].includes(norm(txt("ativo"))) },
     });
   });

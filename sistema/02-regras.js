@@ -2,21 +2,22 @@
 // Regras da escala
 // =====================================================================
 const PERIODOS = ["DIURNO", "NOTURNO", "ADMINISTRATIVO"];
-const JORNADAS = { "12x36": ["IMPAR", "PAR"], "12x48": ["A", "B", "C"], ADM: ["SEGSEX"] };
-const ROTULO_TURNO = { IMPAR: "Ímpar", PAR: "Par", A: "A", B: "B", C: "C", SEGSEX: "Seg a Sex" };
+const JORNADAS = { "12x36": ["IMPAR", "PAR"], "12x48": ["A", "B", "C"], ADM: ["SEGSEX", "SEGSEX4"] };
+const ROTULO_TURNO = { IMPAR: "Ímpar", PAR: "Par", A: "A", B: "B", C: "C", SEGSEX: "Seg a Sex", SEGSEX4: "Seg a Sex (parcial 4h)" };
 const ROTULO_JORNADA = { "12x36": "12x36", "12x48": "12x48", ADM: "Administrativo" };
 
 function jornadaDoTurno(turno) { return Object.keys(JORNADAS).find((j) => JORNADAS[j].includes(turno)) || null; }
 function rotuloPlantao(p) {
   if (!p || !p.turno) return "Sem plantão";
   const j = jornadaDoTurno(p.turno);
-  if (j === "ADM") return "Administrativo Seg a Sex";
+  if (j === "ADM") return p.turno === "SEGSEX4" ? "Administrativo parcial (4h)" : "Administrativo Seg a Sex";
   const per = p.periodo === "NOTURNO" ? "Noturno" : p.periodo === "ADMINISTRATIVO" ? "Administrativo" : "Diurno";
   return `${per} ${j} ${ROTULO_TURNO[p.turno]}`;
 }
 function rotuloCurto(p) { // "Diurno Par"
   if (!p || !p.turno) return "—";
   if (p.turno === "SEGSEX") return "Administrativo";
+  if (p.turno === "SEGSEX4") return "Parcial 4h";
   return `${p.periodo === "NOTURNO" ? "Noturno" : "Diurno"} ${ROTULO_TURNO[p.turno]}`;
 }
 
@@ -24,9 +25,20 @@ function rotuloCurto(p) { // "Diurno Par"
 function mudancasDe(colabId) {
   return S.dados.ocorrencias.filter((o) => o.tipo === "MUDANCA" && o.colaboradorId === colabId).sort((a, b) => (a.aPartir < b.aPartir ? -1 : a.aPartir > b.aPartir ? 1 : (a.criadoEm || "") < (b.criadoEm || "") ? -1 : 1));
 }
+// 12x36 contínuo (Terra Firme): "âncora" = um dia de trabalho; dali em diante alterna dia sim, dia não.
+const regraContinua = () => cfg().regra12x36 === "continua";
+function ancoraPara(turno, ref) { // primeiro dia a partir de ref cujo dia do mês tem a paridade do turno
+  let d = ref;
+  for (let k = 0; k < 3; k++, d = D.soma(d, 1)) if ((D.dia(d) % 2 === 1) === (turno === "IMPAR")) return d;
+  return ref;
+}
+function trabalhaContinuo(ancora, iso) { return ((D.diff(ancora, iso) % 2) + 2) % 2 === 0; }
+// paridade exibida numa data: a do primeiro dia trabalhado a partir dela
+function turnoExibido(ancora, iso) { const d = trabalhaContinuo(ancora, iso) ? iso : D.soma(iso, 1); return D.dia(d) % 2 ? "IMPAR" : "PAR"; }
 function plantaoEm(c, iso) {
-  let p = { periodo: c.periodo, turno: c.turno, horario: c.horario };
-  mudancasDe(c.id).forEach((m) => { if (m.aPartir <= iso) p = { periodo: m.periodo, turno: m.turno, horario: m.horario || "" }; });
+  let p = { periodo: c.periodo, turno: c.turno, horario: c.horario, ancora: c.ancora || "" };
+  mudancasDe(c.id).forEach((m) => { if (m.aPartir <= iso) p = { periodo: m.periodo, turno: m.turno, horario: m.horario || "", ancora: m.ancora || "" }; });
+  if (regraContinua() && p.ancora && (p.turno === "IMPAR" || p.turno === "PAR")) p.turno = turnoExibido(p.ancora, iso);
   return p;
 }
 function horarioDe(p) { return (p && p.horario) || cfg().horarios[p && p.periodo] || ""; }
@@ -35,18 +47,29 @@ const feriadosSet = () => new Set(cfg().feriados.map((f) => f.data));
 function feriadoDe(iso) { const f = cfg().feriados.find((x) => x.data === iso); return f ? f.descricao : null; }
 
 // trabalha pelo turno?
-function trabalhaTurno(turno, iso, feriados) {
+function trabalhaTurno(turno, iso, feriados, ancora) {
+  if ((turno === "IMPAR" || turno === "PAR") && ancora && regraContinua()) return trabalhaContinuo(ancora, iso);
   if (turno === "IMPAR") return D.dia(iso) % 2 === 1;
   if (turno === "PAR") return D.dia(iso) % 2 === 0;
   if (["A", "B", "C"].includes(turno)) return D.serialExcel(iso) % 3 === ["A", "B", "C"].indexOf(turno);
-  if (turno === "SEGSEX") { const w = D.dow(iso); return w >= 1 && w <= 5 && !feriados.has(iso); }
+  if (turno === "SEGSEX" || turno === "SEGSEX4") { const w = D.dow(iso); return w >= 1 && w <= 5 && !feriados.has(iso); }
   return false;
+}
+// código de trabalho pelo plantão: PD/PN (ou PD48/PN48, EXP, EXP4 quando a unidade não usa códigos simples)
+function codigoTrabalho(p) {
+  const noite = p.periodo === "NOTURNO";
+  if (cfg().codigosSimples === false) {
+    if (p.turno === "SEGSEX") return "EXP";
+    if (p.turno === "SEGSEX4") return "EXP4";
+    if (["A", "B", "C"].includes(p.turno)) return noite ? "PN48" : "PD48";
+  }
+  return noite ? "PN" : "PD";
 }
 // código gerado pela escala (sem ocorrências): PD, PN, F ou FF
 function codigoBase(c, iso, feriados) {
   const p = plantaoEm(c, iso);
   if (!p.turno) return "F";
-  if (trabalhaTurno(p.turno, iso, feriados)) return p.periodo === "NOTURNO" ? "PN" : "PD";
+  if (trabalhaTurno(p.turno, iso, feriados, p.ancora)) return codigoTrabalho(p);
   return feriados.has(iso) ? "FF" : "F";
 }
 
@@ -148,7 +171,7 @@ function calcularPeriodo(periodo) {
       const p = plantaoEm(l.c, cel.iso);
       if (ehPlantao(cel.codigo)) cobertura[i][p.periodo || "DIURNO"]++;
       if (ehPlantao(cel.base)) programados++;
-      if (cel.codigo !== cel.base && !["F", "PD", "PN"].includes(cel.codigo)) totais[cel.codigo] = (totais[cel.codigo] || 0) + 1;
+      if (cel.codigo !== cel.base && !["F", ...CODIGOS_PLANTAO.filter((k) => k !== "PT")].includes(cel.codigo)) totais[cel.codigo] = (totais[cel.codigo] || 0) + 1;
     });
     l.presenca = presencaDe(l.c, l.dias);
   });

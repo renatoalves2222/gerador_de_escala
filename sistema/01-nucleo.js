@@ -1,6 +1,6 @@
 "use strict";
 // =====================================================================
-// CONTROLE DE ESCALA — UPA 24h Jurunas · ASELC
+// CONTROLE DE ESCALA — UPAs Terra Firme e Jurunas · ASELC
 // Núcleo: utilitários de data (sempre em UTC), dados e armazenamento.
 // =====================================================================
 
@@ -70,7 +70,7 @@ const LEGENDA_PADRAO = [
   { codigo: "FT", descricao: "FOLGA TROCA DE PLANTÃO", fundo: "#F4B6C2", texto: "#000000" },
   { codigo: "PT", descricao: "PAGAMENTO DE TROCA", fundo: "#00B0F0", texto: "#000000" },
 ];
-const CODIGOS_PLANTAO = ["PD", "PN", "PT"];
+const CODIGOS_PLANTAO = ["PD", "PN", "PT", "PD48", "PN48", "EXP", "EXP4"];
 const CODIGOS_FOLGA = ["F", "FF", "FT"];
 const SETORES_PADRAO = ["SERVIÇO SOCIAL", "ODONTOLOGIA", "POSTO DE ENFERMAGEM 1", "POSTO DE ENFERMAGEM 2", "CLASSIFICAÇÃO DE RISCO",
   "SALA DE URGENCIA UR", "NIR NUCLEO INTERNO DE REGULACAO", "CME", "MAQUEIRO", "SUPERVISÃO DE ENFERMAGEM", "COORDENACAO ASSISTENCIAL"];
@@ -98,6 +98,11 @@ function configPadrao() {
     legenda: LEGENDA_PADRAO.map((l) => ({ ...l })),
     feriados: FERIADOS_PADRAO.map((f) => ({ ...f })),
     modeloArquivo: "original",
+    // 12x36: "dia_mes" = ímpar/par pelo dia do mês (Jurunas; ímpar trabalha 31 e 1)
+    //        "continua" = alterna dia sim, dia não sem quebra entre os meses (Terra Firme)
+    regra12x36: "dia_mes",
+    // true: PD/PN para tudo · false: PD48/PN48 no 12x48, EXP no administrativo, EXP4 no parcial
+    codigosSimples: true,
     troca: {
       antecedenciaDiasUteis: 3, prazoDevolucaoMeses: 3, maxPorMes: 3,
       pilotoInicio: "2026-11-21", pilotoFim: "2027-02-18",
@@ -113,6 +118,9 @@ const S = {
   token: null,
   usuario: "",
   podeGravar: true,
+  admin: false,
+  unidade: "", // TERRA_FIRME | JURUNAS (online)
+  unidades: [],
   tela: ls("cde_tela") || "painel",
   setor: "", // "" = todos os setores
   offsetPeriodo: 0,
@@ -134,9 +142,12 @@ const Armazem = {
   async carregar() {
     if (S.modo === "online") {
       const j = await Armazem.api("/api/cde/dados");
-      S.podeGravar = j.podeGravar; S.usuario = j.usuario;
+      S.podeGravar = j.podeGravar; S.usuario = j.usuario; S.admin = !!j.admin; S.unidade = j.unidade; S.unidades = j.unidades || [];
       S.dados = { config: completarConfig(j.config), colaboradores: j.colaboradores, ocorrencias: j.ocorrencias, trocas: j.trocas };
-      if (!j.config && S.podeGravar) await Armazem.salvar("config", "config", S.dados.config);
+      if (!j.config) {
+        if (j.unidade === "TERRA_FIRME") Object.assign(S.dados.config, { unidade: "UPA TERRA FIRME", regra12x36: "continua", codigosSimples: false });
+        if (S.podeGravar) await Armazem.salvar("config", "config", S.dados.config);
+      }
       return;
     }
     let txt = ls(Armazem.chaveLocal);

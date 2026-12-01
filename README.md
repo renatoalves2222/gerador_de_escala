@@ -55,12 +55,14 @@ mas o cadastro não é apagado — preserva o histórico de escalas já geradas 
   (AT, FI, AB, FE… por período; a última lançada vence), `unidade_setores`.
 - `GET /api/painel?inicio=YYYY-MM-21` → presença, cobertura diária, alertas e 16º plantão.
 
-## Controle de Escala — UPA Jurunas (`/jurunas`)
+## Controle de Escala — UPAs Terra Firme e Jurunas (sistema principal, `/`)
 
-Sistema da especificação "Controle de Escala" (UPA 24h Jurunas · ASELC), em arquivo único:
+Sistema único das duas unidades, conforme a especificação "Controle de Escala":
 
-- Endereço: `https://<servidor>/jurunas`. Login com os mesmos usuários do gerador. Gravam dados os gestores da unidade JURUNAS e os administradores; os demais só consultam.
-- Dados guardados na tabela `cde_docs` (coleções `config`, `colaboradores`, `ocorrencias`, `trocas`) pelas rotas `/api/cde/*` (`src/cde.js`). Toda a regra de escala roda no navegador.
-- Fonte: `jurunas/template.html` + `jurunas/0*.js` + logos em `assets/`. Depois de mudar qualquer um, gere a página com `node jurunas/build.js` (escreve `public/jurunas.html`, que vai no commit).
-- O mesmo arquivo aberto direto do computador (sem servidor) funciona em "modo arquivo local", com os dados no navegador. Em Configurações → Cópia dos dados dá para baixar/restaurar uma cópia `.json` ou baixar o arquivo do sistema já com os dados dentro.
-- A tela antiga (Terra Firme) continua em `/`, sem mudança.
+- Endereço: `https://<servidor>/` (também `/jurunas` e `/terra-firme`). Login com **CPF e senha** e escolha da unidade (UPA Terra Firme ou UPA Jurunas). Usuários na tabela `cde_usuarios` (perfil admin, gestor ou consulta; unidades que pode acessar). O administrador cadastra em **Usuários** com uma senha provisória, trocada pela pessoa no primeiro acesso. O acesso antigo por e-mail (tabela `gestores`) continua valendo para cadastrar os primeiros CPFs.
+- Dados de cada unidade em `cde_docs` (coluna `unidade`; coleções `config`, `colaboradores`, `ocorrencias`, `trocas`) pelas rotas `/api/cde/*` (`src/cde.js`). Toda a regra de escala roda no navegador.
+- Regra do 12x36 por unidade (Configurações): `dia_mes` (Jurunas: ímpar trabalha 31 e 1) ou `continua` (Terra Firme: alterna sem parar entre os meses; cada colaborador guarda uma `ancora`, um dia trabalhado). Códigos: PD/PN para todos, ou PD48/PN48, EXP e EXP4 (Terra Firme).
+- Na primeira subida, `src/migrar-terra-firme.js` copia uma vez os dados da Terra Firme das tabelas antigas (colaboradores, ajustes das escalas, ocorrências, legenda, feriados). As tabelas antigas não mudam.
+- A tela antiga continua em `/antigo` (caminho de volta).
+- Fonte da página: `sistema/template.html` + `sistema/0*.js` + logos em `assets/`. Depois de mudar qualquer um, rode `node sistema/build.js` (gera `public/escala.html`, que vai no commit).
+- O mesmo arquivo aberto direto do computador funciona em "modo arquivo local", com os dados no navegador.

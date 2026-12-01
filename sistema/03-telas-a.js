@@ -3,9 +3,27 @@
 // =====================================================================
 const TELAS = [
   ["painel", "PAINEL GERAL"], ["escala", "Escala"], ["trocas", "Trocas de Plantão"], ["colaboradores", "Colaboradores"],
-  ["ocorrencias", "Ocorrências"], ["resumo", "Resumo"], ["config", "Configurações"],
+  ["ocorrencias", "Ocorrências"], ["resumo", "Resumo"], ["config", "Configurações"], ["usuarios", "Usuários"],
 ];
-const TITULOS = { painel: "Painel Geral", escala: "Escala", trocas: "Trocas de Plantão", colaboradores: "Colaboradores", ocorrencias: "Ocorrências", resumo: "Resumo", config: "Configurações" };
+const TITULOS = { painel: "Painel Geral", escala: "Escala", trocas: "Trocas de Plantão", colaboradores: "Colaboradores", ocorrencias: "Ocorrências", resumo: "Resumo", config: "Configurações", usuarios: "Usuários" };
+const SUBTITULOS = {
+  painel: "Presença, cobertura diária, alertas e ocorrências do período",
+  escala: "Escala mensal por setor, com PDF e Excel",
+  trocas: "Pedidos, conferência das regras, autorização e devolução",
+  colaboradores: "Cadastro, plantão de cada um e planilha de cadastro",
+  ocorrencias: "Atestados, faltas, abonos, férias e mudanças de plantão",
+  resumo: "Plantões, folgas, códigos e horas por colaborador",
+  config: "Unidade, horários, setores, legenda, feriados e regras",
+  usuarios: "Quem entra no sistema, por CPF, e em quais unidades",
+};
+const telasVisiveis = () => TELAS.filter(([k]) => k !== "usuarios" || (S.modo === "online" && S.admin));
+const nomeUnidade = () => { const u = S.unidades.find((x) => x.id === S.unidade); return u ? u.nome : (cfg().unidade || "").replace(/^UPA[-\s]*/i, "UPA ").replace(/\b(\w)(\w*)/g, (m, a, b) => a + b.toLowerCase()).replace(/^Upa/, "UPA"); };
+function bannerHtml(titulo, subtitulo) {
+  return `<header class="banner">
+    <div class="selos"><span class="selo-logo"><img src="${LOGO_BELEM}" alt="Saúde Belém · Prefeitura"></span><span class="selo-logo"><img src="${LOGO_UPA}" alt="UPA 24h"></span><span class="selo-logo"><img src="${LOGO_ASELC}" alt="ASELC"></span></div>
+    <div class="txt"><div class="kicker">PREFEITURA DE BELÉM · SECRETARIA DE SAÚDE</div><h1>${titulo}</h1><div class="subt">${subtitulo}</div></div>
+  </header>`;
+}
 const VIEWS = {};
 
 function legendaDe(cod) { return cfg().legenda.find((l) => l.codigo === cod); }
@@ -14,6 +32,7 @@ function chipCodigo(cod) { return `<span class="cod" style="${estiloCodigo(cod)}
 
 function render() {
   const per = periodoAtual(S.offsetPeriodo);
+  if (!telasVisiveis().some(([k]) => k === S.tela)) S.tela = "painel";
   const tela = S.tela;
   const setores = cfg().setores;
   const todos = S.dados.colaboradores.filter((c) => c.ativo !== false && (!S.setor || c.setor === S.setor));
@@ -26,28 +45,28 @@ function render() {
   <div class="app">
     <aside class="lateral" id="lateral">
       <div class="marca">
-        <img src="${LOGO_UPA}" alt="UPA 24h" />
-        <div class="nome">CONTROLE DE ESCALA</div>
-        <div class="sub">UPA Jurunas · ASELC</div>
+        <div class="nome">Controle de Escala</div>
+        <div class="sub">${esc(nomeUnidade())}</div>
+        ${S.modo === "online" && S.unidades.length > 1 ? `<select id="sel-unidade" title="Trocar de unidade">${S.unidades.map((u) => `<option value="${u.id}" ${u.id === S.unidade ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select>` : ""}
       </div>
-      <nav>${TELAS.map(([k, t]) => `<button data-tela="${k}" class="${k === tela ? "ativo" : ""}">${t}</button>`).join("")}</nav>
-      <div class="rodape">${S.modo === "online" ? `${esc(S.usuario)}${S.podeGravar ? "" : " · somente leitura"}<br><button class="link" style="color:#fff" data-acao="sair">Sair</button>` : "Modo arquivo local"}</div>
+      <nav>${telasVisiveis().map(([k, t]) => `<button data-tela="${k}" class="${k === tela ? "ativo" : ""}">${t}</button>`).join("")}</nav>
+      <div class="rodape">${S.modo === "online" ? `<div class="quem">${esc(S.usuario)}</div><div class="papel">${S.admin ? "Administrador" : S.podeGravar ? "Gestor" : "Somente consulta"}</div>
+        <div class="flex" style="margin-top:8px"><button class="link claro" data-acao="senha">Alterar senha</button><button class="link claro" data-acao="sair">Sair</button></div>` : "Modo arquivo local"}</div>
     </aside>
     <div class="principal">
       ${S.modo === "local" ? `<div class="aviso-local">⚠ <b>Modo arquivo local:</b> os dados ficam guardados só neste navegador. Use Configurações → Cópia dos dados para levar os dados para o sistema online.</div>` : ""}
-      <header class="topo">
+      ${bannerHtml(`${TITULOS[tela]} — ${esc(nomeUnidade())}`, SUBTITULOS[tela])}
+      ${tela !== "usuarios" ? `<div class="barra">
         <button class="btn menu-movel" data-acao="menu">☰</button>
-        <img class="logo-aselc" src="${LOGO_ASELC}" alt="ASELC" />
-        <h1>${TITULOS[tela]}</h1>
-        <div class="ctrl">
-          <select id="sel-setor" title="Setor"><option value="">Todos os setores</option>${setores.map((s) => `<option ${s === S.setor ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+        ${tela !== "config" ? `<select id="sel-setor" title="Setor"><option value="">Todos os setores</option>${setores.map((s) => `<option ${s === S.setor ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>` : ""}
+        <div class="per">
           <button class="btn peq" data-acao="per-ant" title="Período anterior">◀</button>
-          <span class="periodo-txt">${D.br(per.ini)} a ${D.br(per.fim)}<br><span class="muted" style="font-weight:400">${per.nome}</span></span>
+          <span class="periodo-txt">${D.br(per.ini)} a ${D.br(per.fim)}<span class="muted"> · ${per.nome}</span></span>
           <button class="btn peq" data-acao="per-prox" title="Próximo período">▶</button>
           <button class="btn peq" data-acao="per-atual">Atual</button>
         </div>
-      </header>
-      ${tela !== "config" ? `
+      </div>` : `<div class="barra"><button class="btn menu-movel" data-acao="menu">☰</button></div>`}
+      ${!["config", "usuarios"].includes(tela) ? `
       <div class="filtros">
         <b>Filtros</b>
         <select id="f-sup"><option value="">Supervisor: todos</option><option value="__sem" ${S.filtros.supervisor === "__sem" ? "selected" : ""}>Sem supervisor</option>${sups.map((s) => `<option ${s === S.filtros.supervisor ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
@@ -66,12 +85,20 @@ function ligarEstrutura() {
   $$(".lateral nav button").forEach((b) => b.onclick = () => { S.tela = b.dataset.tela; rascunhoCfg = null; $("#lateral").classList.remove("aberta"); ls("cde_tela", S.tela); render(); window.scrollTo(0, 0); });
   const sel = $("#sel-setor"); if (sel) sel.onchange = () => { S.setor = sel.value; render(); };
   const f = (id, k) => { const e = $(id); if (e) e.onchange = () => { S.filtros[k] = e.value; render(); }; };
+  const su = $("#sel-unidade");
+  if (su) su.onchange = () => tentar(async () => {
+    const j = await Armazem.api("/api/cde/trocar-unidade", { method: "POST", body: JSON.stringify({ unidade: su.value }) });
+    S.token = j.token; try { sessionStorage.setItem("cde_token", j.token); } catch (e) { /* ignora */ }
+    S.setor = ""; S.filtros = { supervisor: "", plantao: "", funcao: "" }; S.offsetPeriodo = 0; rascunhoCfg = null;
+    await Armazem.carregar(); render();
+  });
   f("#f-sup", "supervisor"); f("#f-plantao", "plantao"); f("#f-funcao", "funcao");
   acoes({
     "per-ant": () => { S.offsetPeriodo--; render(); }, "per-prox": () => { S.offsetPeriodo++; render(); }, "per-atual": () => { S.offsetPeriodo = 0; render(); },
     "limpar-filtros": () => { S.filtros = { supervisor: "", plantao: "", funcao: "" }; render(); },
     menu: () => $("#lateral").classList.toggle("aberta"),
-    sair: () => { sessionStorage.removeItem("cde_token"); location.reload(); },
+    sair: () => { try { sessionStorage.removeItem("cde_token"); } catch (e) { /* ignora */ } location.reload(); },
+    senha: () => modalSenha(),
   }, document);
 }
 // liga botões [data-acao] a funções
@@ -96,7 +123,7 @@ function abrirModal(html, largo) {
   return bg.firstElementChild;
 }
 function fecharModal() { const m = $("#modal-bg"); if (m) m.remove(); }
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { fecharModal(); fecharMenuDia(); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { const bg = $("#modal-bg"); if (!(bg && bg.dataset.fixo)) fecharModal(); fecharMenuDia(); } });
 
 // =====================================================================
 // PAINEL GERAL
@@ -212,7 +239,7 @@ VIEWS.escala = {
     <div class="folha"><table class="escala ${aselc ? "aselc" : ""}">
       <thead>
       <tr><td colspan="2" style="border:none;text-align:left"><img src="${LOGO_ASELC}" style="height:40px"></td>
-          <td colspan="${ncol - 4}" class="cab-titulo" style="border:none;font-size:16px">${esc(cfg().unidade)}<br><span style="font-size:13px">${esc(cfg().tituloEscala)}</span></td>
+          <td colspan="${ncol - 4}" class="cab-titulo" style="border:none;font-size:16px">${cfg().formulario ? `<span style="font-size:11px">${esc(cfg().formulario)}${cfg().codigoFormulario ? " · " + esc(cfg().codigoFormulario) : ""}</span><br>` : ""}${esc(cfg().unidade)}<br><span style="font-size:13px">${esc(cfg().tituloEscala)}</span>${cfg().endereco ? `<br><span style="font-size:10px;font-weight:400">${esc(cfg().endereco)}</span>` : ""}</td>
           <td colspan="2" style="border:none;text-align:right"><img src="${LOGO_UPA}" style="height:40px"></td></tr>
       <tr><td colspan="4" class="esq"><b>SETOR:</b> ${esc(S.setor || "TODOS OS SETORES")}${esc(sup)}</td>
           <td colspan="${per.dias.length}"><b>MÊS</b> ${D.br(per.ini)} A ${D.br(per.fim)} - ${per.rotulo}</td><td><b>${per.ano}</b></td></tr>

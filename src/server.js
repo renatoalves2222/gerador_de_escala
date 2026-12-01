@@ -14,7 +14,7 @@ const { gerarPdfEscala } = require("./pdf");
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
-app.use(express.static(path.join(__dirname, "..", "public")));
+app.use(express.static(path.join(__dirname, "..", "public"), { index: false }));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
 // rede de segurança: um erro dentro de uma rota async não deve mais derrubar
@@ -644,12 +644,12 @@ app.get("/api/painel", autenticar, ah(async (req, res) => {
   res.json(painel);
 }));
 
-registrarCde(app, { autenticar, ah });
+registrarCde(app, { ah, JWT_SECRET });
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
 // qualquer rota que não seja /api/* devolve o frontend (single-page app)
-app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(__dirname, "..", "public", "index.html")));
+app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(__dirname, "..", "public", "escala.html")));
 
 // qualquer erro que escape das rotas cai aqui — nunca mais derruba o processo
 app.use((err, req, res, next) => {

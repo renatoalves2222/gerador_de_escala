@@ -54,3 +54,5 @@ mas o cadastro não é apagado — preserva o histórico de escalas já geradas 
 - Novas tabelas: `legenda` (códigos e cores), `feriados` (folga em feriado vira FF), `ocorrencias`
   (AT, FI, AB, FE… por período; a última lançada vence), `unidade_setores`.
 - `GET /api/painel?inicio=YYYY-MM-21` → presença, cobertura diária, alertas e 16º plantão.
+- Trocas de plantão (piloto, Memorando 08/2026): tabela `trocas`, `src/trocas.js` (conferência das regras,
+  situações e termo em PDF). Troca autorizada entra na escala como FT (quem cede) / PT (quem assume) e o inverso na devolução.

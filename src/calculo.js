@@ -56,6 +56,32 @@ async function carregarOcorrencias(colabIds, inicioISO, fimISO) {
   return mapa;
 }
 
+// Trocas que valem na escala: autorizada e quitada aplicam os dois dias;
+// descumprida aplica só o dia cedido (a devolução não aconteceu).
+const STATUS_TROCA_ATIVA = ["AUTORIZADA", "QUITADA", "DESCUMPRIDA"];
+function numeroTroca(n) { return "TR-" + String(n).padStart(4, "0"); }
+async function carregarTrocas(colabIds, inicioISO, fimISO, excluirId) {
+  if (!colabIds.length) return {};
+  const { rows } = await pool.query(
+    `SELECT * FROM trocas WHERE status = ANY($1) AND (solicitante_id = ANY($2) OR substituto_id = ANY($2))
+       AND ((data_cedida BETWEEN $3 AND $4) OR (data_devolucao BETWEEN $3 AND $4))
+       AND ($5::uuid IS NULL OR id <> $5)`,
+    [STATUS_TROCA_ATIVA, colabIds, inicioISO, fimISO, excluirId || null]
+  );
+  const mapa = {};
+  const marcar = (colabId, dia, codigo, numero) => { (mapa[colabId] = mapa[colabId] || {})[dia] = { codigo, numero }; };
+  rows.forEach((t) => {
+    const num = numeroTroca(t.numero);
+    marcar(t.solicitante_id, t.data_cedida, "FT", num);
+    marcar(t.substituto_id, t.data_cedida, "PT", num);
+    if (t.status !== "DESCUMPRIDA") {
+      marcar(t.substituto_id, t.data_devolucao, "FT", num);
+      marcar(t.solicitante_id, t.data_devolucao, "PT", num);
+    }
+  });
+  return mapa;
+}
+
 function periodoDoRegime(regime) {
   if (regime === "doze36Noturno" || regime === "doze48Noturno") return "noturno";
   if (regime === "doze36Diurno" || regime === "doze48Diurno") return "diurno";
@@ -64,15 +90,21 @@ function periodoDoRegime(regime) {
 
 // Calcula uma linha (colaborador × dias).
 // overrides: { 'YYYY-MM-DD': codigo } (cliques na grade de uma escala gerada)
-function calcularLinha(colab, dias, base, ocorrencias, overrides) {
+// trocas: { 'YYYY-MM-DD': { codigo: 'FT'|'PT', numero } } (trocas de plantão autorizadas)
+// Prioridade: regra do regime → troca → ocorrência → ajuste na grade.
+function calcularLinha(colab, dias, base, ocorrencias, overrides, trocas) {
   const codigos = [];
-  const marcas = []; // 'ocorrencia' | 'ajuste' | null
+  const marcas = []; // 'troca' | 'ocorrencia' | 'ajuste' | null
+  const refs = []; // número da troca no dia (TR-0001), quando houver
   const previstos = [];
   dias.forEach((dia) => {
     const b = codigoBase(colab, dia, base.ctx);
     previstos.push(b);
     let codigo = b;
     let marca = null;
+    const t = trocas && trocas[dia];
+    if (t) { codigo = t.codigo; marca = "troca"; }
+    refs.push(t ? t.numero : null);
     (ocorrencias || []).forEach((o) => {
       if (o.inicio <= dia && o.fim >= dia) { codigo = o.codigo; marca = "ocorrencia"; }
     });
@@ -91,7 +123,7 @@ function calcularLinha(colab, dias, base, ocorrencias, overrides) {
       if (cont === 16 && dia16 === null) dia16 = i;
     }
   });
-  return { codigos, marcas, previstos, dia16 };
+  return { codigos, marcas, previstos, dia16, refs };
 }
 
 // Indicadores do Painel Geral para uma unidade e um período (21 → 20)
@@ -108,6 +140,7 @@ async function montarPainel(unidadeId, inicioISO, filtroSetor) {
   const { rows: colabs } = await pool.query(sql, params);
 
   const ocorr = await carregarOcorrencias(colabs.map((c) => c.id), inicioISO, fimISO);
+  const trocasMap = await carregarTrocas(colabs.map((c) => c.id), inicioISO, fimISO);
   // ajustes feitos nas escalas geradas que cobrem o período
   const { rows: ovs } = await pool.query(
     `SELECT a.colaborador_id, o.dia, o.codigo FROM overrides o
@@ -131,7 +164,7 @@ async function montarPainel(unidadeId, inicioISO, filtroSetor) {
     if (!c.matricula && !c.chapa) alertas.semMatricula.push({ id: c.id, nome: c.nome, setor: c.setor });
     if (precisaConfiguracao(c)) { alertas.semConfiguracao.push({ id: c.id, nome: c.nome, setor: c.setor }); return; }
 
-    const l = calcularLinha(c, dias, base, ocorr[c.id], ovMap[c.id]);
+    const l = calcularLinha(c, dias, base, ocorr[c.id], ovMap[c.id], trocasMap[c.id]);
     let previstos = 0, cumpridos = 0;
     const ausencias = {};
     l.codigos.forEach((cod, i) => {
@@ -161,6 +194,17 @@ async function montarPainel(unidadeId, inicioISO, filtroSetor) {
     cobertura.forEach((cb) => { if (cb[p] === 0) alertas.diasSemCobertura.push({ dia: cb.dia, periodo: p }); });
   });
 
+  // trocas: aguardando autorização e devoluções vencidas
+  const hoje = new Date().toISOString().slice(0, 10);
+  const { rows: trs } = await pool.query(
+    `SELECT t.*, s.nome AS solicitante_nome, b.nome AS substituto_nome FROM trocas t
+       JOIN colaboradores s ON s.id = t.solicitante_id JOIN colaboradores b ON b.id = t.substituto_id
+     WHERE t.unidade = $1 AND (t.status = 'SOLICITADA' OR (t.status = 'AUTORIZADA' AND t.data_devolucao < $2))`,
+    [base.unidade.id, hoje]
+  );
+  alertas.trocasAguardando = trs.filter((t) => t.status === "SOLICITADA").map((t) => ({ numero: numeroTroca(t.numero), solicitante: t.solicitante_nome, substituto: t.substituto_nome, data: t.data_cedida }));
+  alertas.trocasVencidas = trs.filter((t) => t.status === "AUTORIZADA").map((t) => ({ numero: numeroTroca(t.numero), solicitante: t.solicitante_nome, substituto: t.substituto_nome, data: t.data_devolucao }));
+
   const totPrev = presenca.reduce((s, p) => s + p.previstos, 0);
   const totCump = presenca.reduce((s, p) => s + p.cumpridos, 0);
   return {
@@ -176,4 +220,4 @@ async function montarPainel(unidadeId, inicioISO, filtroSetor) {
   };
 }
 
-module.exports = { UNIDADE_PADRAO, listaDias, fimDoPeriodo, carregarUnidade, carregarOcorrencias, calcularLinha, periodoDoRegime, montarPainel };
+module.exports = { UNIDADE_PADRAO, STATUS_TROCA_ATIVA, numeroTroca, listaDias, fimDoPeriodo, carregarUnidade, carregarOcorrencias, carregarTrocas, calcularLinha, periodoDoRegime, montarPainel };

@@ -198,6 +198,7 @@ function Painel({token,gestor,onLogout}){
             h(TabButton,{label:"Colaboradores",active:aba==="colaboradores",onClick:()=>setAba("colaboradores")}),
             h(TabButton,{label:"Nova Escala",active:aba==="nova",onClick:()=>setAba("nova")}),
             h(TabButton,{label:"Escalas",active:aba==="escala",onClick:()=>setAba("escala")}),
+            h(TabButton,{label:"Trocas de Plantão",active:aba==="trocas",onClick:()=>setAba("trocas")}),
             h(TabButton,{label:"Ocorrências",active:aba==="ocorrencias",onClick:()=>setAba("ocorrencias")}),
             gestor.is_admin && h(TabButton,{label:"Configurações",active:aba==="config",onClick:()=>setAba("config")}),
             gestor.is_admin && h(TabButton,{label:"Gestores",active:aba==="gestores",onClick:()=>setAba("gestores")})
@@ -212,6 +213,7 @@ function Painel({token,gestor,onLogout}){
         aba==="colaboradores" ? h(Colaboradores,{key:unidadeId,token,gestor,unidade,colaboradores,recarregar:recarregarColaboradores,podeEditar}) :
         aba==="nova" ? h(NovaEscala,{key:unidadeId,token,gestor,unidade,colaboradores,podeEditar,onGerada:()=>setAba("escala")}) :
         aba==="escala" ? h(VisaoEscala,{key:unidadeId,token,gestor,podeEditar}) :
+        aba==="trocas" ? h(TrocasPlantao,{key:unidadeId,token,colaboradores,podeEditar}) :
         aba==="ocorrencias" ? h(Ocorrencias,{key:unidadeId,token,colaboradores,podeEditar}) :
         aba==="config" && gestor.is_admin ? h(Configuracoes,{key:unidadeId+"|"+unidades.length,token,unidade,onSalvo:recarregarUnidades}) :
         aba==="gestores" && gestor.is_admin ? h(Gestores,{key:unidadeId,token,colaboradores,unidadeId,unidades}) : null
@@ -561,7 +563,7 @@ function VisaoEscala({token,gestor,podeEditar}){
   const [menuDia,setMenuDia]=useState(null);
   function abrirMenuDia(linha,dia,di){
     if(!podeEditarEsc()) return;
-    setMenuDia({alocacaoId:linha.alocacaoId,nome:linha.colaborador.nome,dia,atual:linha.dias[di],marca:(linha.marcas||[])[di]});
+    setMenuDia({alocacaoId:linha.alocacaoId,nome:linha.colaborador.nome,dia,atual:linha.dias[di],marca:(linha.marcas||[])[di],ref:(linha.refs||[])[di]});
   }
   async function marcarOverride(alocacaoId,dia,codigo){
     setMenuDia(null);
@@ -692,7 +694,7 @@ function VisaoEscala({token,gestor,podeEditar}){
                 const eh16 = linha.dia16===di && destacar16;
                 if(eh16){ bg=COR_16; color="#fff"; }
                 const marca = (linha.marcas||[])[di];
-                return h("td",{key:di,onClick:()=>abrirMenuDia(linha,dia,di),title:eh16?"16º plantão do período":marca==="ocorrencia"?"Ocorrência lançada":marca==="ajuste"?"Ajustado na grade":undefined,
+                return h("td",{key:di,onClick:()=>abrirMenuDia(linha,dia,di),title:eh16?"16º plantão do período":marca==="troca"?`Troca de plantão ${(linha.refs||[])[di]}`:marca==="ocorrencia"?"Ocorrência lançada":marca==="ajuste"?"Ajustado na grade":undefined,
                   style:{textAlign:"center",fontFamily:"monospace",padding:"6px 0",color,fontWeight:code==="F"?400:600,cursor:podeEditarEsc()?"pointer":"default",background:bg,userSelect:"none",textDecoration:marca?"underline":"none"}
                 },code);
               })
@@ -756,7 +758,7 @@ function VisaoEscala({token,gestor,podeEditar}){
   const menu = menuDia && h("div",{className:"modal-bg",onClick:()=>setMenuDia(null)},
     h("div",{className:"modal",style:{maxWidth:420},onClick:e=>e.stopPropagation()},
       h("div",{style:{fontSize:14,fontWeight:600}},menuDia.nome),
-      h("p",{style:{fontSize:12,color:muted,margin:"4px 0 12px"}},`${WEEKDAYS[new Date(menuDia.dia+"T00:00:00").getDay()]} ${fmtBR(menuDia.dia)} · atual: ${menuDia.atual}${menuDia.marca==="ocorrencia"?" (ocorrência lançada — edite na aba Ocorrências)":""}`),
+      h("p",{style:{fontSize:12,color:muted,margin:"4px 0 12px"}},`${WEEKDAYS[new Date(menuDia.dia+"T00:00:00").getDay()]} ${fmtBR(menuDia.dia)} · atual: ${menuDia.atual}${menuDia.marca==="ocorrencia"?" (ocorrência lançada — edite na aba Ocorrências)":""}${menuDia.ref?` · troca ${menuDia.ref} (altere na aba Trocas de Plantão)`:""}`),
       h("div",{style:{display:"flex",flexWrap:"wrap",gap:6}},
         (grade.legenda||[]).map(l=>h("button",{key:l.codigo,className:"btn",onClick:()=>marcarOverride(menuDia.alocacaoId,menuDia.dia,l.codigo),title:l.descricao,
           style:{fontSize:12,fontFamily:"monospace",fontWeight:600,padding:"6px 10px",borderRadius:6,border:`1px solid ${line}`,background:l.cor_fundo,color:l.cor_texto}},l.codigo))),
@@ -905,6 +907,8 @@ function PainelGeral({token,unidade,irPara}){
     ...al.diasSemCobertura.slice(0,30).map(a=>({cor:danger,t:`${fmtBR(a.dia)} sem cobertura no ${a.periodo}`})),
     ...(al.diasSemCobertura.length>30?[{cor:danger,t:`… e mais ${al.diasSemCobertura.length-30} dia(s) sem cobertura`}]:[]),
     ...al.plantao16.map(a=>({cor:COR_16,t:`${a.nome} completa o 16º plantão em ${fmtBR(a.dia)}`})),
+    ...(al.trocasVencidas||[]).map(a=>({cor:danger,t:`${a.numero}: devolução vencida em ${fmtBR(a.data)} (${a.solicitante} ⇄ ${a.substituto})`})),
+    ...(al.trocasAguardando||[]).map(a=>({cor:amber,t:`${a.numero}: aguardando autorização (${a.solicitante} ⇄ ${a.substituto}, ${fmtBR(a.data)})`})),
     ...al.semConfiguracao.map(a=>({cor:amber,t:`${a.nome} (${a.setor}) sem turno configurado`})),
     ...al.semMatricula.map(a=>({cor:faint,t:`${a.nome} (${a.setor}) sem matrícula`})),
   ];
@@ -939,6 +943,7 @@ function PainelGeral({token,unidade,irPara}){
         h("div",{style:{fontSize:14,fontWeight:600,marginBottom:8}},"Ações rápidas"),
         h("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}},
           h(Button,{primary:true,onClick:()=>irPara("ocorrencias")},"+ Lançar ocorrência"),
+          h(Button,{onClick:()=>irPara("trocas")},"⇄ Troca de plantão"),
           h(Button,{onClick:()=>irPara("escala")},"Abrir escala"),
           h(Button,{onClick:()=>irPara("nova")},"Gerar escala")),
         h("p",{style:{fontSize:12,color:muted,marginTop:12}},"Presença = plantões cumpridos (inclui PT) ÷ plantões previstos pelo turno. Dias de férias não entram na conta."))
@@ -1134,6 +1139,204 @@ function LinhaLegenda({l,token,onMudou,onErro}){
     h("td",td, l.fixo ? h("span",{style:{fontSize:12,color:faint}},(CONTA_OPCOES.find(c=>c[0]===l.conta)||[,""])[1]) :
       h("select",{value:v.conta,onChange:e=>salvar({conta:e.target.value}),style:{fontSize:12,border:`1px solid ${line}`,borderRadius:4,padding:"4px"}}, CONTA_OPCOES.map(([c,t])=>h("option",{key:c,value:c},t)))),
     h("td",{style:{...td,textAlign:"right"}}, l.fixo ? h("span",{style:{color:faint},title:"Código da própria escala"},"🔒") : h("button",{className:"btn",style:{color:danger},onClick:remover},"🗑")));
+}
+
+// ======================================================== Trocas de Plantão
+const SITUACAO_TROCA = {
+  SOLICITADA:{t:"Solicitada",c:amber}, AGENDADA:{t:"Autorizada · agendada",c:teal}, AGUARDANDO_DEVOLUCAO:{t:"Aguardando devolução",c:indigo},
+  DEVOLUCAO_VENCIDA:{t:"Devolução vencida",c:danger}, QUITADA:{t:"Devolução cumprida (quitada)",c:verde},
+  DESCUMPRIDA:{t:"Descumprida",c:"#7030A0"}, NEGADA:{t:"Negada",c:faint}, CANCELADA:{t:"Cancelada",c:faint},
+};
+const diasEntre=(a,b)=>Math.round((new Date(b+"T00:00:00")-new Date(a+"T00:00:00"))/86400000);
+async function baixarPdf(path,token,nome){
+  const res = await fetch(comUnidade(path),{headers:{Authorization:`Bearer ${token}`}});
+  if(!res.ok) throw new Error("Não foi possível gerar o PDF.");
+  const url=URL.createObjectURL(await res.blob()); const a=document.createElement("a"); a.href=url; a.download=nome; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}
+function Selo({sit}){ const s=SITUACAO_TROCA[sit]||{t:sit,c:faint}; return h("span",{style:{fontSize:11,padding:"2px 8px",borderRadius:10,background:s.c+"1A",color:s.c,fontWeight:600,whiteSpace:"nowrap"}},s.t); }
+
+function TrocasPlantao({token,colaboradores,podeEditar}){
+  const [lista,setLista]=useState(null);
+  const [par,setPar]=useState(null);
+  const [filtro,setFiltro]=useState("");
+  const [verRegras,setVerRegras]=useState(false);
+  const [form,setForm]=useState(null); // nova troca
+  const [aberta,setAberta]=useState(null);
+  const [msg,setMsg]=useState(null);
+  const recarregar=()=>api("/api/trocas",token).then(setLista).catch(e=>setMsg({erro:true,t:e.message}));
+  useEffect(()=>{ recarregar(); api("/api/trocas/parametros",token).then(setPar).catch(()=>{}); },[]);
+  if(!lista||!par) return h(Carregando);
+
+  const hoje=par.hoje;
+  const restante=Math.max(0,diasEntre(hoje,par.pilotoFim));
+  const cont=sit=>lista.filter(t=>t.situacao===sit).length;
+  const autorizadas=lista.filter(t=>["AUTORIZADA","QUITADA","DESCUMPRIDA"].includes(t.status)).length;
+  const decididas=autorizadas+lista.filter(t=>t.status==="NEGADA").length;
+  const kpi=(t,v,c)=>h("div",{className:"card"},h("div",{style:{fontSize:12,color:muted}},t),h("div",{className:"kpi-num",style:{color:c||ink}},v));
+  const filtradas=lista.filter(t=>!filtro||t.situacao===filtro);
+  const avaliacoes=[30,60,90].map(n=>addDaysISO(par.pilotoInicio,n));
+
+  async function acao(t,tipo){
+    setMsg(null);
+    let body={};
+    if(tipo==="negar"){ const m=window.prompt(`Motivo para negar a troca ${t.codigo}:`); if(!m) return; body={motivo:m}; }
+    if(tipo==="cancelar"){ if(!window.confirm(`Cancelar a troca ${t.codigo}? FT/PT saem da escala.`)) return; body={motivo:window.prompt("Motivo (opcional):")||null}; }
+    if(tipo==="quitar"&&!window.confirm(`Confirmar que a devolução da troca ${t.codigo} foi cumprida?`)) return;
+    if(tipo==="descumprir"){
+      const q=window.prompt(`Quem descumpriu a troca ${t.codigo}?\n1 = ${t.solicitante_nome} (solicitante)\n2 = ${t.substituto_nome} (substituto)`);
+      if(q!=="1"&&q!=="2") return;
+      body={descumprido_por:q==="1"?t.solicitante_id:t.substituto_id, motivo:window.prompt("Observação (opcional):")||null};
+    }
+    try{ await api(`/api/trocas/${t.id}/${tipo}`,token,{method:"POST",body:JSON.stringify(body)}); setAberta(null); setMsg({erro:false,t:`Troca ${t.codigo} atualizada.`}); recarregar(); }
+    catch(e){ setMsg({erro:true,t:e.message}); }
+  }
+  const termo=t=>baixarPdf(`/api/trocas/${t.id}/termo`,token,`termo-${t.codigo}.pdf`).catch(e=>setMsg({erro:true,t:e.message}));
+
+  return h("div",null,
+    h("div",{className:"card",style:{marginBottom:16,borderLeft:`4px solid ${COR_16}`}},
+      h("div",{style:{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:12}},
+        h("div",null,
+          h("div",{style:{fontSize:14,fontWeight:700,color:COR_16}},"Projeto Piloto de Trocas de Plantão"),
+          h("div",{style:{fontSize:12,color:muted,marginTop:2}},"Memorando nº 08/2026 · Diretoria de Operações da ASELC · 03/11/2026"),
+          h("div",{style:{fontSize:13,marginTop:8}},`Vigência: ${fmtBRc(par.pilotoInicio)} a ${fmtBRc(par.pilotoFim)} (90 dias) · `, h("strong",null,`${restante} dia(s) restante(s)`)),
+          h("div",{style:{fontSize:12,color:muted,marginTop:4}},`Avaliações: ${avaliacoes.map((d,i)=>`${[30,60,90][i]} dias (${fmtBR(d)})`).join(" · ")} · Meta: reduzir 50% das horas extras em relação a 10/2026.`)),
+        h("div",{style:{display:"flex",gap:8,alignItems:"start"}},
+          h(Button,{onClick:()=>setVerRegras(v=>!v)},"Regras do piloto"),
+          h(Button,{primary:true,onClick:()=>setForm({data_solicitacao:hoje,lideranca:"",solicitante_id:"",substituto_id:"",data_cedida:"",data_devolucao:"",termo_assinado:false,obs:""})},"+ Nova troca"))),
+      verRegras && h("ul",{style:{fontSize:13,margin:"12px 0 0",paddingLeft:18,lineHeight:1.6}},
+        h("li",null,`Antecedência mínima de ${par.trocaAntecedenciaDiasUteis} dias úteis (sem fins de semana e feriados).`),
+        h("li",null,`Devolução depois do plantão cedido e em até ${par.trocaPrazoDevolucaoDias} dias.`),
+        h("li",null,"Mesma função, mesmo turno e mesma carga horária."),
+        h("li",null,"Não gerar hora extra: quem cede está escalado e quem assume está de folga; o inverso na devolução."),
+        h("li",null,"Descanso: alerta se alguém ficar com 3 ou mais plantões seguidos."),
+        h("li",null,`No máximo ${par.trocaMaxPorMes} trocas por colaborador no mês (pelo mês do plantão cedido).`),
+        h("li",null,"Nenhuma troca nova enquanto houver plantão pendente de devolução."),
+        h("li",null,"Bloqueio por falta injustificada, descumprimento de troca ou medida disciplinar nos últimos 6 meses (ausências justificadas não impedem)."),
+        h("li",null,"Bloqueio para quem está em período de experiência."),
+        h("li",null,"Termo assinado pelos dois colaboradores."),
+        h("li",{style:{color:muted}},"Prazos e antecedência podem ser ajustados em Configurações (regra interna da unidade)."))),
+    msg && h("p",{style:{fontSize:13,color:msg.erro?danger:verde,marginBottom:12}},msg.t),
+    h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:12,marginBottom:16}},
+      kpi("Trocas registradas",lista.length), kpi("Aguardando decisão",cont("SOLICITADA"),amber),
+      kpi("Devoluções pendentes",cont("AGENDADA")+cont("AGUARDANDO_DEVOLUCAO")+cont("DEVOLUCAO_VENCIDA"),indigo),
+      kpi("Devoluções vencidas",cont("DEVOLUCAO_VENCIDA"),danger), kpi("Cumpridas (quitadas)",cont("QUITADA"),verde),
+      kpi("Descumpridas",cont("DESCUMPRIDA"),"#7030A0"), kpi("Taxa de autorização",decididas?Math.round(autorizadas/decididas*100)+"%":"—")),
+    h("div",{style:{display:"flex",justifyContent:"flex-end",marginBottom:8}},
+      h("div",{style:{width:260}}, h(Select,{value:filtro,onChange:e=>setFiltro(e.target.value)}, h("option",{value:""},"Todas as situações"),
+        Object.entries(SITUACAO_TROCA).map(([k,v])=>h("option",{key:k,value:k},v.t))))),
+    filtradas.length===0 ? h(EmptyHint,{text:"Nenhuma troca registrada."}) :
+    h("div",{className:"card",style:{padding:0,overflowX:"auto"}},
+      h("table",{style:{width:"100%",fontSize:13}},
+        h("thead",null,h("tr",{style:{background:"#F1F4F3"}},["Nº","Cede","Assume","Função / turno","Cedido","Devolução","Situação",""].map(t=>h("th",{key:t,style:{textAlign:"left",padding:"8px 10px",color:muted,fontWeight:500,whiteSpace:"nowrap"}},t)))),
+        h("tbody",null,filtradas.map(t=>{
+          const falta = diasEntre(hoje,t.data_devolucao);
+          const pend = ["AGENDADA","AGUARDANDO_DEVOLUCAO","DEVOLUCAO_VENCIDA"].includes(t.situacao);
+          return h("tr",{key:t.id,style:{borderTop:`1px solid ${line}`}},
+            h("td",{style:{padding:"8px 10px",fontFamily:"monospace",fontWeight:700}},t.codigo),
+            h("td",{style:{padding:"8px 10px"}},t.solicitante_nome),
+            h("td",{style:{padding:"8px 10px"}},t.substituto_nome),
+            h("td",{style:{padding:"8px 10px",fontSize:12,color:muted}},`${t.solicitante_cargo} · ${(REGIMES[t.solicitante_regime]||{}).label||""}`),
+            h("td",{style:{padding:"8px 10px",whiteSpace:"nowrap"}},fmtBRc(t.data_cedida)),
+            h("td",{style:{padding:"8px 10px",whiteSpace:"nowrap"}},fmtBRc(t.data_devolucao),
+              pend && h("div",{style:{fontSize:11,color:falta<0?danger:muted}}, falta<0?`vencida há ${-falta} dia(s)`:`faltam ${falta} dia(s)`)),
+            h("td",{style:{padding:"8px 10px"}},h(Selo,{sit:t.situacao})),
+            h("td",{style:{padding:"8px 10px",whiteSpace:"nowrap",textAlign:"right"}},
+              h("button",{className:"btn",onClick:()=>setAberta(t),style:{color:teal,marginRight:10}},"Abrir"),
+              h("button",{className:"btn",onClick:()=>termo(t),style:{color:teal}},"Termo")));
+        })))),
+    form && h(FormTroca,{token,colaboradores,podeEditar,par,inicial:form,onFechar:()=>setForm(null),onSalvo:(t)=>{ setForm(null); setMsg({erro:false,t:`Troca ${t} registrada.`}); recarregar(); }}),
+    aberta && h("div",{className:"modal-bg",onClick:()=>setAberta(null)},
+      h("div",{className:"modal",style:{maxWidth:560},onClick:e=>e.stopPropagation()},
+        h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}, h("strong",{style:{fontSize:16}},`Troca ${aberta.codigo}`), h(Selo,{sit:aberta.situacao})),
+        [["Solicitação",fmtBRc(aberta.data_solicitacao)],["Liderança",aberta.lideranca||"—"],["Cede",`${aberta.solicitante_nome} (${aberta.solicitante_setor})`],["Assume",`${aberta.substituto_nome} (${aberta.substituto_setor})`],
+         ["Plantão cedido",fmtBRc(aberta.data_cedida)],["Devolução",fmtBRc(aberta.data_devolucao)],["Termo assinado",aberta.termo_assinado?"Sim":"Não"],
+         ["Autorizada por",aberta.autorizado_por?`${aberta.autorizado_por} em ${fmtBRc(aberta.autorizado_em.slice(0,10))}`:"—"],
+         ...(aberta.descumprido_nome?[["Descumprida por",aberta.descumprido_nome]]:[]),["Observação",aberta.obs||"—"]]
+          .map(([k,v])=>h("div",{key:k,style:{display:"flex",fontSize:13,padding:"4px 0",borderTop:`1px solid ${line}`}},h("span",{style:{width:140,color:muted}},k),h("span",null,v))),
+        (aberta.motivos||[]).length>0 && h("div",{style:{marginTop:12,fontSize:12,color:muted}}, h("strong",null,"Histórico"),
+          aberta.motivos.map((m,i)=>h("div",{key:i},`${fmtBRc(m.em.slice(0,10))} · ${m.por} → ${m.para}${m.motivo?`: ${m.motivo}`:""}`))),
+        h("div",{style:{display:"flex",gap:8,flexWrap:"wrap",marginTop:16,justifyContent:"flex-end"}},
+          h(Button,{onClick:()=>termo(aberta)},"Termo (PDF)"),
+          aberta.status==="SOLICITADA" && h(Button,{onClick:()=>{ setForm({...aberta,id:aberta.id}); setAberta(null); }},"Editar / conferir"),
+          aberta.status==="SOLICITADA" && h(Button,{onClick:()=>acao(aberta,"negar"),style:{color:danger}},"Negar"),
+          ["SOLICITADA","AUTORIZADA"].includes(aberta.status) && h(Button,{onClick:()=>acao(aberta,"cancelar")},"Cancelar troca"),
+          aberta.status==="AUTORIZADA" && h(Button,{onClick:()=>acao(aberta,"descumprir"),style:{color:"#7030A0"}},"Registrar descumprimento"),
+          aberta.status==="AUTORIZADA" && h(Button,{primary:true,onClick:()=>acao(aberta,"quitar")},"Devolução cumprida"),
+          h(Button,{onClick:()=>setAberta(null)},"Fechar"))))
+  );
+}
+
+function FormTroca({token,colaboradores,podeEditar,par,inicial,onFechar,onSalvo}){
+  const [f,setF]=useState({...inicial});
+  const [sug,setSug]=useState({plantoes:[],substitutos:[],devolucoes:[]});
+  const [conf,setConf]=useState(null);
+  const [erro,setErro]=useState(null);
+  const [salvando,setSalvando]=useState(false);
+  const set=(k,v)=>setF(x=>{ const n={...x,[k]:v}; if(k==="solicitante_id"){ n.data_cedida=""; n.substituto_id=""; n.data_devolucao=""; } if(k==="data_cedida"){ n.substituto_id=""; n.data_devolucao=""; } if(k==="substituto_id") n.data_devolucao=""; return n; });
+  const ativos=colaboradores.filter(c=>c.situacao==="A");
+  const setoresAtivos=[...new Set(ativos.map(c=>c.setor))].sort();
+  const solicitaveis=ativos.filter(c=>podeEditar(c.setor));
+  useEffect(()=>{
+    if(!f.solicitante_id) return;
+    const q=`solicitante_id=${f.solicitante_id}${f.data_cedida?`&data_cedida=${f.data_cedida}`:""}${f.substituto_id?`&substituto_id=${f.substituto_id}`:""}${f.id?`&troca_id=${f.id}`:""}`;
+    api(`/api/trocas/sugestoes?${q}`,token).then(setSug).catch(()=>{});
+  },[f.solicitante_id,f.data_cedida,f.substituto_id]);
+  useEffect(()=>{
+    const t=setTimeout(()=>{ api("/api/trocas/conferir",token,{method:"POST",body:JSON.stringify(f)}).then(setConf).catch(()=>{}); },300);
+    return ()=>clearTimeout(t);
+  },[JSON.stringify(f)]);
+  async function salvar(acaoTipo){
+    setErro(null); setSalvando(true);
+    try{
+      if(f.id){
+        await api(`/api/trocas/${f.id}`,token,{method:"PUT",body:JSON.stringify(f)});
+        if(acaoTipo==="autorizar") await api(`/api/trocas/${f.id}/autorizar`,token,{method:"POST",body:"{}"});
+        onSalvo(f.codigo||"");
+      } else {
+        const t=await api("/api/trocas",token,{method:"POST",body:JSON.stringify({...f,acao:acaoTipo})});
+        onSalvo(t.codigo);
+      }
+    }catch(e){ setErro(e.message); }
+    finally{ setSalvando(false); }
+  }
+  const icone={ok:["✓",verde],erro:["✕",danger],alerta:["!",amber]};
+  const chip=(d,sel,onClick)=>h("button",{key:d,className:"btn",onClick,style:{fontSize:12,padding:"4px 8px",borderRadius:14,border:`1px solid ${sel?teal:line}`,background:sel?teal:panel,color:sel?"#fff":ink}},`${WEEKDAYS[new Date(d+"T00:00:00").getDay()]} ${fmtBR(d)}`);
+  const sol=ativos.find(c=>c.id===f.solicitante_id);
+
+  return h("div",{className:"modal-bg",onClick:onFechar},
+    h("div",{className:"modal",style:{maxWidth:1000},onClick:e=>e.stopPropagation()},
+      h("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:12}}, h("strong",{style:{fontSize:16}},f.id?`Troca ${f.codigo}`:"Nova troca de plantão"), h(Button,{onClick:onFechar,style:{padding:"2px 10px"}},"✕")),
+      h("div",{style:{display:"grid",gridTemplateColumns:window.innerWidth>900?"1.2fr 1fr":"1fr",gap:20}},
+        h("div",{style:{display:"flex",flexDirection:"column",gap:12}},
+          h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}},
+            h(Field,{label:"Data da solicitação"},h(Input,{type:"date",value:f.data_solicitacao,onChange:e=>set("data_solicitacao",e.target.value)})),
+            h(Field,{label:"Liderança responsável"},h(Input,{value:f.lideranca||"",onChange:e=>set("lideranca",e.target.value)}))),
+          h(Field,{label:"Colaborador que CEDE o plantão"}, h(Select,{value:f.solicitante_id,onChange:e=>set("solicitante_id",e.target.value)},
+            h("option",{value:""},"Selecione…"),
+            setoresAtivos.map(st=>{ const g=solicitaveis.filter(c=>c.setor===st); return g.length ? h("optgroup",{key:st,label:st}, g.map(c=>h("option",{key:c.id,value:c.id},`${c.nome} — ${c.cargo}`))) : null; }))),
+          f.solicitante_id && h(Field,{label:"Data do plantão cedido (próximos plantões dele)"},
+            h("div",{style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:6}}, sug.plantoes.slice(0,16).map(d=>chip(d,f.data_cedida===d,()=>set("data_cedida",d)))),
+            h(Input,{type:"date",value:f.data_cedida,onChange:e=>set("data_cedida",e.target.value)})),
+          f.data_cedida && h(Field,{label:"Colaborador que ASSUME (sugestões: mesma função e turno, de folga no dia)"},
+            h(Select,{value:f.substituto_id,onChange:e=>set("substituto_id",e.target.value)}, h("option",{value:""},"Selecione…"),
+              sug.substitutos.length>0 && h("optgroup",{label:"Sugeridos"}, sug.substitutos.map(c=>h("option",{key:c.id,value:c.id},`${c.nome} — ${c.setor}${c.mesmoRegime?"":" (outra carga horária)"}`))),
+              h("optgroup",{label:"Todos os colaboradores ativos"}, ativos.filter(c=>c.id!==f.solicitante_id).map(c=>h("option",{key:"t"+c.id,value:c.id},`${c.nome} — ${c.setor}`))))),
+          f.substituto_id && h(Field,{label:`Data da devolução (plantões do substituto em que ${sol?sol.nome:"o solicitante"} folga)`},
+            h("div",{style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:6,maxHeight:110,overflowY:"auto"}}, sug.devolucoes.map(d=>chip(d,f.data_devolucao===d,()=>set("data_devolucao",d)))),
+            h(Input,{type:"date",value:f.data_devolucao,onChange:e=>set("data_devolucao",e.target.value)})),
+          h("label",{style:{display:"flex",gap:6,alignItems:"center",fontSize:13}}, h("input",{type:"checkbox",checked:!!f.termo_assinado,onChange:e=>set("termo_assinado",e.target.checked)}),"Termo assinado pelos dois colaboradores"),
+          h(Field,{label:"Observação"},h(Input,{value:f.obs||"",onChange:e=>set("obs",e.target.value)}))),
+        h("div",{style:{background:"#F6F8F7",borderRadius:8,padding:12,fontSize:12}},
+          h("div",{style:{fontWeight:600,fontSize:13,marginBottom:8}},"Conferência das regras"),
+          !conf ? h(Carregando) : conf.itens.map((i,k)=>h("div",{key:k,style:{display:"flex",gap:8,padding:"5px 0",borderTop:k?`1px solid ${line}`:"none"}},
+            h("span",{style:{width:18,height:18,borderRadius:9,background:icone[i.status][1],color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700,flexShrink:0,fontSize:11}},icone[i.status][0]),
+            h("div",null,h("div",{style:{fontWeight:500}},i.regra,!i.obrigatoria&&h("span",{style:{color:faint,fontWeight:400}}," (alerta)")),h("div",{style:{color:muted}},i.detalhe)))))),
+      erro && h("p",{style:{fontSize:13,color:danger,marginTop:12}},erro),
+      h("div",{style:{display:"flex",gap:8,justifyContent:"flex-end",marginTop:16,flexWrap:"wrap"}},
+        h(Button,{onClick:onFechar},"Fechar"),
+        h(Button,{onClick:()=>salvar("solicitar"),disabled:salvando||!f.solicitante_id},"Salvar como solicitada"),
+        h(Button,{primary:true,onClick:()=>salvar("autorizar"),disabled:salvando||!conf||!conf.podeAutorizar,title:conf&&!conf.podeAutorizar?"Há regras obrigatórias não atendidas":""},salvando?h(Spinner):null," Autorizar")))
+  );
 }
 
 ReactDOM.createRoot(document.getElementById("root")).render(h(App));

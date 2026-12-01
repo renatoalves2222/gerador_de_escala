@@ -7,7 +7,8 @@ const multer = require("multer");
 const { pool, initSchema } = require("./db");
 const { parsePlanilha } = require("./importer");
 const { REGIMES, GRUPOS_48, precisaConfiguracao, grupoNaEscala } = require("./regimes");
-const { UNIDADE_PADRAO, listaDias, carregarUnidade, carregarOcorrencias, calcularLinha, montarPainel } = require("./calculo");
+const { UNIDADE_PADRAO, listaDias, carregarUnidade, carregarOcorrencias, carregarTrocas, calcularLinha, montarPainel } = require("./calculo");
+const { registrarTrocas } = require("./trocas");
 const { gerarPdfEscala } = require("./pdf");
 
 const app = express();
@@ -420,9 +421,10 @@ async function montarGrade(escalaId) {
 
   const dias = listaDias(escala.inicio, escala.fim);
   const ocorr = await carregarOcorrencias(alocacoes.map((a) => a.id), escala.inicio, escala.fim);
+  const trocasMap = await carregarTrocas(alocacoes.map((a) => a.id), escala.inicio, escala.fim);
 
   const linhas = alocacoes.map((a) => {
-    const l = calcularLinha(a, dias, base, ocorr[a.id], overrideMap[a.alocacao_id]);
+    const l = calcularLinha(a, dias, base, ocorr[a.id], overrideMap[a.alocacao_id], trocasMap[a.id]);
     const tipo = REGIMES[a.regime] && REGIMES[a.regime].tipo;
     return {
       alocacaoId: a.alocacao_id,
@@ -434,6 +436,7 @@ async function montarGrade(escalaId) {
       },
       dias: l.codigos,
       marcas: l.marcas,
+      refs: l.refs,
       dia16: l.dia16,
     };
   });
@@ -642,6 +645,8 @@ app.get("/api/painel", autenticar, ah(async (req, res) => {
   if (!painel) return res.status(404).json({ erro: "Unidade não encontrada." });
   res.json(painel);
 }));
+
+registrarTrocas(app, { autenticar, ah, unidadeDaRequisicao, podeEditarSetor });
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 

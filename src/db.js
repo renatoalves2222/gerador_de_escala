@@ -127,6 +127,9 @@ const CONFIG_JURUNAS = {
   // parâmetros das trocas de plantão (etapa 2) — padrão do Memorando 08/2026
   trocaAntecedenciaDiasUteis: 3,
   trocaPrazoDevolucaoDias: 90,
+  trocaMaxPorMes: 3,
+  pilotoInicio: "2026-11-21",
+  pilotoFim: "2027-02-18",
 };
 
 // conta: plantao = conta como plantão trabalhado; folga; ausencia; outro.
@@ -212,6 +215,30 @@ async function initMultiUnidade() {
       criado_em timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS ocorrencias_colab_idx ON ocorrencias (colaborador_id, inicio, fim);
+    -- Trocas de plantão (Projeto Piloto – Memorando nº 08/2026)
+    CREATE TABLE IF NOT EXISTS trocas (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      numero serial,
+      unidade text NOT NULL REFERENCES unidades(id),
+      data_solicitacao date NOT NULL,
+      lideranca text,
+      solicitante_id uuid NOT NULL REFERENCES colaboradores(id),
+      substituto_id uuid NOT NULL REFERENCES colaboradores(id),
+      data_cedida date NOT NULL,
+      data_devolucao date NOT NULL,
+      termo_assinado boolean NOT NULL DEFAULT false,
+      obs text,
+      -- SOLICITADA, AUTORIZADA, QUITADA, DESCUMPRIDA, NEGADA, CANCELADA
+      status text NOT NULL DEFAULT 'SOLICITADA',
+      autorizado_por text,
+      autorizado_em timestamptz,
+      descumprido_por uuid REFERENCES colaboradores(id),
+      motivos jsonb NOT NULL DEFAULT '[]',
+      criado_por uuid REFERENCES gestores(id),
+      criado_em timestamptz NOT NULL DEFAULT now(),
+      atualizado_em timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS trocas_datas_idx ON trocas (data_cedida, data_devolucao);
   `);
   await pool.query(
     `INSERT INTO unidades (id, nome, regra_paridade, config) VALUES

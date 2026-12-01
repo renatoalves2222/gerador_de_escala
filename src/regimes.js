@@ -27,7 +27,7 @@ function precisaConfiguracao(colaborador) {
   const r = REGIMES[colaborador.regime];
   if (!r) return true;
   if (r.tipo === "paridade") return !colaborador.grupo;
-  if (r.tipo === "ciclo48") return !colaborador.ciclo_inicio;
+  if (r.tipo === "ciclo48") return !colaborador.ciclo_inicio && !GRUPOS_48.includes(colaborador.grupo);
   return false;
 }
 
@@ -87,9 +87,56 @@ function grupoRelativo(grupo, refOrigemISO, refDestinoISO) {
   return grupoNaEscala({ grupo, grupo_ref: refOrigemISO }, refDestinoISO);
 }
 
+// ---------------------------------------------------------------- Jurunas
+// 12x48 por grupo A/B/C: trabalha quando (número serial da data no padrão Excel,
+// contado a partir de 30/12/1899) mod 3 = 0 (A), 1 (B) ou 2 (C).
+const GRUPOS_48 = ["A", "B", "C"];
+const SERIAL_BASE = isoParaData("1899-12-30");
+function trabalhaNoDia12x48Grupo(grupo, dataISO) {
+  const serial = diffDias(isoParaData(dataISO), SERIAL_BASE);
+  return serial % 3 === GRUPOS_48.indexOf(grupo);
+}
+// 12x36 'dia_mes': par trabalha nos dias pares do mês, ímpar nos ímpares
+// (em mês de 31 dias o ímpar trabalha 31 e 1 seguidos).
+function trabalhaNoDia12x36DiaMes(grupo, dataISO) {
+  const dia = Number(dataISO.slice(8, 10));
+  return (dia % 2 === 0) === (grupo === "par");
+}
+
+// Código "simples" (padrão Jurunas): PD para diurno e administrativo, PN para noturno.
+const CODIGO_SIMPLES = { PD: "PD", PN: "PN", PD48: "PD", PN48: "PN", EXP: "PD", EXP4: "PD" };
+
+// codigoBase: código calculado só pela regra do regime (sem ocorrências/ajustes).
+// ctx (opcional) = { regraParidade, codigosSimples, feriados: Set<ISO> }
+function codigoBase(colaborador, dataISO, ctx = {}) {
+  const r = REGIMES[colaborador.regime];
+  if (!r) return "F";
+  let trabalha = false;
+  if (r.tipo === "paridade") {
+    if (colaborador.grupo) {
+      trabalha = ctx.regraParidade === "dia_mes"
+        ? trabalhaNoDia12x36DiaMes(colaborador.grupo, dataISO)
+        : trabalhaNoDia12x36(colaborador, dataISO);
+    }
+  } else if (r.tipo === "ciclo48") {
+    if (GRUPOS_48.includes(colaborador.grupo)) trabalha = trabalhaNoDia12x48Grupo(colaborador.grupo, dataISO);
+    else if (colaborador.ciclo_inicio) {
+      const mod = ((diffDias(isoParaData(dataISO), isoParaData(colaborador.ciclo_inicio)) % 3) + 3) % 3;
+      trabalha = mod === 0;
+    }
+  } else if (r.tipo === "semanal") {
+    const wd = isoParaData(dataISO).getDay();
+    trabalha = wd >= 1 && wd <= 5 && !(ctx.feriados && ctx.feriados.has(dataISO));
+  }
+  if (trabalha) return ctx.codigosSimples ? CODIGO_SIMPLES[r.codigo] || r.codigo : r.codigo;
+  // folga em dia de feriado cadastrado = FF
+  return ctx.feriados && ctx.feriados.has(dataISO) ? "FF" : "F";
+}
+
 // codigoDoDia: retorna o código (PD/PN/EXP/F/...) de um colaborador numa data específica.
-function codigoDoDia(colaborador, dataISO, override) {
+function codigoDoDia(colaborador, dataISO, override, ctx) {
   if (override) return override;
+  if (ctx) return codigoBase(colaborador, dataISO, ctx);
   const r = REGIMES[colaborador.regime];
   if (!r) return "F";
   const data = isoParaData(dataISO);
@@ -111,4 +158,4 @@ function codigoDoDia(colaborador, dataISO, override) {
   return "F";
 }
 
-module.exports = { REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };
+module.exports = { REGIMES, GRUPOS_48, mapRegime, precisaConfiguracao, codigoDoDia, codigoBase, grupoNaEscala, grupoRelativo, inicioDoCiclo };

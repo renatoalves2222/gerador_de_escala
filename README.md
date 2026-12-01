@@ -44,3 +44,13 @@ O banco Postgres já está provisionado no Railway, no projeto **escala-upa-dagu
 `A` = ativo (entra na escala). Qualquer outro valor (ex: `P` = prorrogado/afastado) é
 importado como `situacao = 'inativo'` e fica automaticamente fora de novas escalas,
 mas o cadastro não é apagado — preserva o histórico de escalas já geradas com essa pessoa.
+
+## Várias unidades (Terra Firme + Jurunas)
+- Tabela `unidades` (`TERRA_FIRME`, `JURUNAS`). Colaboradores, escalas e gestores têm `unidade`;
+  tudo que existia antes ficou como `TERRA_FIRME`.
+- Admin troca a unidade no topo da tela; gestor comum vê só a própria unidade.
+- Regra do 12x36 por unidade: `continua` (Terra Firme) ou `dia_mes` (Jurunas: ímpar trabalha 31 e 1).
+- 12x48 por grupo A/B/C (serial da data, padrão Excel, mod 3) ou pela data do 1º plantão.
+- Novas tabelas: `legenda` (códigos e cores), `feriados` (folga em feriado vira FF), `ocorrencias`
+  (AT, FI, AB, FE… por período; a última lançada vence), `unidade_setores`.
+- `GET /api/painel?inicio=YYYY-MM-21` → presença, cobertura diária, alertas e 16º plantão.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Escala UPA D'Água</title>
+<title>Escala UPA · ASELC</title>
 <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
 <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
 <style>
@@ -16,6 +16,10 @@
   .btn:disabled { opacity: .4; cursor: default; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .spin { animation: spin 1s linear infinite; display: inline-block; }
+  .card { background:#fff; border:1px solid #DCE3E1; border-radius:8px; padding:16px; }
+  .kpi-num { font-size:24px; font-weight:700; }
+  .modal-bg { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; z-index:50; padding:16px; }
+  .modal { background:#fff; border-radius:8px; max-width:900px; width:100%; max-height:90vh; overflow:auto; padding:20px; }
 </style>
 </head>
 <body>
@@ -60,9 +64,30 @@ function grupoNaEscala(c, inicioISO){
   return dia%2===0 ? "par" : "impar";
 }
 const rotuloGrupo = g => g==="par"?"Par":g==="impar"?"Ímpar":"—";
+const GRUPOS_48 = ["A","B","C"];
+// prévia de plantões (mesmas regras do servidor) para o formulário de cadastro
+function trabalhaPrevia(c, iso, diaMes){
+  if(precisaParidade(c.regime)) return diaMes ? ((Number(iso.slice(-2))%2===0)===(c.grupo==="par")) : trabalha12x36(c,iso);
+  if(precisaCiclo(c.regime) && GRUPOS_48.includes(c.grupo)){
+    const serial = Math.round((Date.UTC(...iso.split("-").map((n,i)=>i===1?n-1:+n)) - Date.UTC(1899,11,30))/86400000);
+    return serial%3===GRUPOS_48.indexOf(c.grupo);
+  }
+  return false;
+}
+function PreviaPlantoes({colab,diaMes}){
+  const hoje = new Date().toISOString().slice(0,10);
+  const prox=[]; for(let i=0;i<40&&prox.length<5;i++){ const d=addDaysISO(hoje,i); if(trabalhaPrevia(colab,d,diaMes)) prox.push(d); }
+  return h("p",{style:{fontSize:11,color:muted,margin:0}},"Próximos plantões: ", prox.map(d=>`${WEEKDAYS[new Date(d+"T00:00:00").getDay()]} ${fmtBR(d)}`).join(" · ")||"—");
+}
 
+// unidade escolhida (admin pode trocar; gestor comum fica na própria — o servidor garante)
+let UNIDADE_ATUAL = "TERRA_FIRME";
+function comUnidade(path){
+  if(!path.startsWith("/api/") || path.startsWith("/api/auth")) return path;
+  return path + (path.includes("?")?"&":"?") + "unidade=" + encodeURIComponent(UNIDADE_ATUAL);
+}
 async function api(path, token, opts={}) {
-  const res = await fetch(path, {
+  const res = await fetch(comUnidade(path), {
     ...opts,
     headers: {
       ...(opts.body && !(opts.body instanceof FormData) ? {"Content-Type":"application/json"} : {}),
@@ -108,7 +133,7 @@ function Login({onLogin}){
   }
   return h("div",{style:{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}},
     h("div",{style:{background:panel,border:`1px solid ${line}`,width:340,borderRadius:8,padding:24}},
-      h("div",{style:{fontSize:12,color:faint,marginBottom:4}},"UPA D'ÁGUA · ASELC"),
+      h("div",{style:{fontSize:12,color:faint,marginBottom:4}},"UPA TERRA FIRME · UPA JURUNAS · ASELC"),
       h("h1",{style:{fontSize:18,fontWeight:600,marginBottom:20}},"Entrar no sistema de escalas"),
       h("div",{style:{display:"flex",flexDirection:"column",gap:12}},
         h(Field,{label:"Email"}, h(Input,{value:email,onChange:e=>setEmail(e.target.value),onKeyDown:e=>e.key==="Enter"&&entrar()})),
@@ -124,7 +149,14 @@ function TabButton({label,active,onClick}){
   return h("button",{className:"btn",onClick,style:{fontSize:14,padding:"6px 12px",borderRadius:6,background:active?panel:"transparent",color:active?ink:muted,fontWeight:active?600:400}}, label);
 }
 
+function lerPreferencia(k,padrao){ try{ return localStorage.getItem(k)||padrao; }catch(e){ return padrao; } }
+function gravarPreferencia(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+
 function Painel({token,gestor,onLogout}){
+  const unidadePropria = gestor.unidade || "TERRA_FIRME";
+  const [unidadeId,setUnidadeId]=useState(()=> gestor.is_admin ? lerPreferencia("unidade",unidadePropria) : unidadePropria);
+  UNIDADE_ATUAL = unidadeId;
+  const [unidades,setUnidades]=useState([]);
   const [aba,setAba]=useState("colaboradores");
   const [colaboradores,setColaboradores]=useState([]);
   const [carregando,setCarregando]=useState(true);
@@ -134,15 +166,25 @@ function Painel({token,gestor,onLogout}){
     try { setColaboradores(await api("/api/colaboradores",token)); }
     catch(e){ setErroGlobal(e.message); }
   }
-  useEffect(()=>{ setCarregando(true); recarregarColaboradores().finally(()=>setCarregando(false)); },[]);
+  async function recarregarUnidades(){ try{ setUnidades(await api("/api/unidades",token)); }catch(e){} }
+  useEffect(()=>{ recarregarUnidades(); },[]);
+  useEffect(()=>{ setCarregando(true); recarregarColaboradores().finally(()=>setCarregando(false)); },[unidadeId]);
+  function trocarUnidade(id){ UNIDADE_ATUAL=id; gravarPreferencia("unidade",id); setColaboradores([]); setUnidadeId(id); }
+  const unidade = unidades.find(u=>u.id===unidadeId) || {id:unidadeId,nome:unidadeId,config:{},regra_paridade:"continua"};
 
-  const podeEditar = setor => gestor.is_admin || gestor.setores.includes(setor);
+  // gestor comum só altera setores da própria unidade
+  const podeEditar = setor => gestor.is_admin || (unidadeId===unidadePropria && gestor.setores.includes(setor));
 
   return h("div",{style:{minHeight:"100vh"}},
     h("div",{style:{maxWidth:1100,margin:"0 auto",padding:"32px 24px"}},
       h("div",{style:{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:16,alignItems:"center"}},
         h("div",null,
-          h("div",{style:{fontSize:12,color:faint}},"UPA D'ÁGUA · ASELC"),
+          h("div",{style:{fontSize:12,color:faint,display:"flex",alignItems:"center",gap:6}},
+            gestor.is_admin && unidades.length>1
+              ? h("select",{value:unidadeId,onChange:e=>trocarUnidade(e.target.value),title:"Trocar unidade",style:{fontSize:12,border:`1px solid ${line}`,borderRadius:4,padding:"2px 6px",color:teal,fontWeight:600,background:panel}},
+                  unidades.map(u=>h("option",{key:u.id,value:u.id},u.nome.toUpperCase())))
+              : h("span",null,(unidade.nome||"").toUpperCase()),
+            h("span",null,"· ASELC")),
           h("h1",{style:{fontSize:20,fontWeight:600,marginTop:2}},"Gestão de Escalas")
         ),
         h("div",{style:{display:"flex",gap:12,flexWrap:"wrap",alignItems:"center"}},
@@ -152,29 +194,37 @@ function Painel({token,gestor,onLogout}){
             h("button",{className:"btn",onClick:onLogout,title:"Sair",style:{color:faint}},"⏻")
           ),
           h("nav",{style:{display:"flex",gap:4,borderRadius:6,padding:4,background:"#EDEFEE"}},
+            h(TabButton,{label:"PAINEL GERAL",active:aba==="painel",onClick:()=>setAba("painel")}),
             h(TabButton,{label:"Colaboradores",active:aba==="colaboradores",onClick:()=>setAba("colaboradores")}),
             h(TabButton,{label:"Nova Escala",active:aba==="nova",onClick:()=>setAba("nova")}),
             h(TabButton,{label:"Escalas",active:aba==="escala",onClick:()=>setAba("escala")}),
+            h(TabButton,{label:"Ocorrências",active:aba==="ocorrencias",onClick:()=>setAba("ocorrencias")}),
+            gestor.is_admin && h(TabButton,{label:"Configurações",active:aba==="config",onClick:()=>setAba("config")}),
             gestor.is_admin && h(TabButton,{label:"Gestores",active:aba==="gestores",onClick:()=>setAba("gestores")})
           )
         )
       ),
-      h("p",{style:{fontSize:12,marginTop:12,color:faint}}, gestor.is_admin ? "Acesso de administrador — todos os setores" : `Você vê todos os setores, mas só pode alterar: ${gestor.setores.join(", ")||"nenhum"}`),
+      h("p",{style:{fontSize:12,marginTop:12,color:faint}}, gestor.is_admin ? "Acesso de administrador — todas as unidades e setores" : `Você vê todos os setores da unidade, mas só pode alterar: ${gestor.setores.join(", ")||"nenhum"}`),
       erroGlobal && h("p",{style:{fontSize:12,marginTop:8,color:danger}},erroGlobal),
       h("div",{style:{marginTop:24}},
         carregando ? h(Carregando) :
-        aba==="colaboradores" ? h(Colaboradores,{token,gestor,colaboradores,recarregar:recarregarColaboradores,podeEditar}) :
-        aba==="nova" ? h(NovaEscala,{token,gestor,colaboradores,podeEditar,onGerada:()=>setAba("escala")}) :
-        aba==="escala" ? h(VisaoEscala,{token,gestor,podeEditar}) :
-        aba==="gestores" && gestor.is_admin ? h(Gestores,{token,colaboradores}) : null
+        aba==="painel" ? h(PainelGeral,{key:unidadeId,token,unidade,irPara:setAba}) :
+        aba==="colaboradores" ? h(Colaboradores,{key:unidadeId,token,gestor,unidade,colaboradores,recarregar:recarregarColaboradores,podeEditar}) :
+        aba==="nova" ? h(NovaEscala,{key:unidadeId,token,gestor,unidade,colaboradores,podeEditar,onGerada:()=>setAba("escala")}) :
+        aba==="escala" ? h(VisaoEscala,{key:unidadeId,token,gestor,podeEditar}) :
+        aba==="ocorrencias" ? h(Ocorrencias,{key:unidadeId,token,colaboradores,podeEditar}) :
+        aba==="config" && gestor.is_admin ? h(Configuracoes,{key:unidadeId+"|"+unidades.length,token,unidade,onSalvo:recarregarUnidades}) :
+        aba==="gestores" && gestor.is_admin ? h(Gestores,{key:unidadeId,token,colaboradores,unidadeId,unidades}) : null
       )
     )
   );
 }
 
 // =========================================================== Colaboradores
-function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
-  const [form,setForm]=useState({nome:"",setor:"",cargo:"",coren:"",regime:"doze36Diurno",grupo:"par",ciclo_inicio:""});
+const FORM_COLAB_VAZIO={nome:"",setor:"",cargo:"",coren:"",matricula:"",supervisor:"",regime:"doze36Diurno",grupo:"par",grupo48:"A",ciclo_inicio:""};
+function Colaboradores({token,gestor,unidade,colaboradores,recarregar,podeEditar}){
+  const diaMes = unidade && unidade.regra_paridade==="dia_mes";
+  const [form,setForm]=useState(FORM_COLAB_VAZIO);
   const [erro,setErro]=useState(null);
   const FILTROS_VAZIOS={busca:"",setor:"",cargo:"",regime:"",situacao:"A",config:"",coren:"",meus:false};
   const [filtros,setFiltros]=useState(FILTROS_VAZIOS);
@@ -183,7 +233,7 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
   const setoresLista=[...new Set(colaboradores.map(c=>c.setor))].sort();
   const cargosLista=[...new Set(colaboradores.filter(c=>!filtros.setor||c.setor===filtros.setor).map(c=>c.cargo))].sort();
   const filtrados=colaboradores.filter(c=>{
-    if(filtros.busca){ const b=norm(filtros.busca); if(!norm(c.nome).includes(b)&&!norm(c.chapa).includes(b)&&!norm(c.coren).includes(b)) return false; }
+    if(filtros.busca){ const b=norm(filtros.busca); if(!norm(c.nome).includes(b)&&!norm(c.chapa).includes(b)&&!norm(c.coren).includes(b)&&!norm(c.matricula).includes(b)&&!norm(c.supervisor).includes(b)) return false; }
     if(filtros.setor&&c.setor!==filtros.setor) return false;
     if(filtros.cargo&&c.cargo!==filtros.cargo) return false;
     if(filtros.regime&&c.regime!==filtros.regime) return false;
@@ -204,6 +254,11 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
     if(!window.confirm(`Mover ${c.nome}\nde ${c.setor}\npara ${novo}?\n\nEscalas já geradas não mudam; a troca vale para as próximas escalas.`)) return;
     try{ await api(`/api/colaboradores/${c.id}`,token,{method:"PATCH",body:JSON.stringify({setor:novo})}); recarregar(); }catch(e){ setErro(e.message); }
   }
+  async function editarCampo(c,campo,rotulo){
+    const v=window.prompt(`${rotulo} de ${c.nome} (deixe vazio para remover):`, c[campo]||"");
+    if(v===null) return;
+    try{ await api(`/api/colaboradores/${c.id}`,token,{method:"PATCH",body:JSON.stringify({[campo]:v})}); recarregar(); }catch(e){ setErro(e.message); }
+  }
   async function editarCoren(c){
     const v=window.prompt(`COREN de ${c.nome} (deixe vazio para remover):`, c.coren||"");
     if(v===null) return;
@@ -218,13 +273,15 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
     const setorU = form.setor.toUpperCase();
     if(!form.nome.trim()||!setorU||!form.cargo.trim()) return;
     try{
+      const usaGrupo48 = precisaCiclo(form.regime) && form.grupo48!=="data";
       await api("/api/colaboradores",token,{method:"POST",body:JSON.stringify({
         nome:form.nome, setor:setorU, cargo:form.cargo, coren:form.coren, regime:form.regime,
-        grupo: precisaParidade(form.regime)?form.grupo:null,
-        grupo_ref: precisaParidade(form.regime)?proximoDia21():null,
-        ciclo_inicio: precisaCiclo(form.regime)?form.ciclo_inicio:null,
+        matricula:form.matricula, supervisor:form.supervisor,
+        grupo: precisaParidade(form.regime)?form.grupo:usaGrupo48?form.grupo48:null,
+        grupo_ref: precisaParidade(form.regime)&&!diaMes?proximoDia21():null,
+        ciclo_inicio: precisaCiclo(form.regime)&&!usaGrupo48?form.ciclo_inicio:null,
       })});
-      setForm({nome:"",setor:"",cargo:"",coren:"",regime:"doze36Diurno",grupo:"par",ciclo_inicio:""});
+      setForm(FORM_COLAB_VAZIO);
       recarregar();
     }catch(e){ setErro(e.message); }
   }
@@ -253,10 +310,16 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
           h(Field,{label:"Nome"}, h(Input,{value:form.nome,onChange:e=>setForm(f=>({...f,nome:e.target.value}))})),
           h(Field,{label:"Setor"}, h(Input,{value:form.setor,placeholder:"Ex: RECEPCAO",onChange:e=>setForm(f=>({...f,setor:e.target.value}))})),
           h(Field,{label:"Cargo"}, h(Input,{value:form.cargo,onChange:e=>setForm(f=>({...f,cargo:e.target.value}))})),
-          h(Field,{label:"COREN (assistenciais — opcional)"}, h(Input,{value:form.coren,placeholder:"Ex: 123456",onChange:e=>setForm(f=>({...f,coren:e.target.value}))})),
+          h(Field,{label:"Matrícula (opcional)"}, h(Input,{value:form.matricula,onChange:e=>setForm(f=>({...f,matricula:e.target.value}))})),
+          h(Field,{label:"COREN / registro profissional (opcional)"}, h(Input,{value:form.coren,placeholder:"Ex: 123456 ou 9727-CRESS",onChange:e=>setForm(f=>({...f,coren:e.target.value}))})),
+          h(Field,{label:"Supervisor (opcional)"}, h(Input,{value:form.supervisor,list:"lista-supervisores",onChange:e=>setForm(f=>({...f,supervisor:e.target.value}))}),
+            h("datalist",{id:"lista-supervisores"}, [...new Set(colaboradores.map(c=>c.supervisor).filter(Boolean))].sort().map(sp=>h("option",{key:sp,value:sp})))),
           h(Field,{label:"Regime"}, h(Select,{value:form.regime,onChange:e=>setForm(f=>({...f,regime:e.target.value}))}, REGIME_ORDEM.map(k=>h("option",{key:k,value:k},REGIMES[k].label)))),
-          precisaParidade(form.regime) && h(Field,{label:`Grupo na escala ${nomeEscala(proximoDia21())}`}, h(Select,{value:form.grupo,onChange:e=>setForm(f=>({...f,grupo:e.target.value}))}, h("option",{value:"par"},"Par"), h("option",{value:"impar"},"Ímpar"))),
-          precisaCiclo(form.regime) && h(Field,{label:"Início do ciclo (1º dia de trabalho)"}, h(Input,{type:"date",value:form.ciclo_inicio,onChange:e=>setForm(f=>({...f,ciclo_inicio:e.target.value}))})),
+          precisaParidade(form.regime) && h(Field,{label:diaMes?"Turno (dias do mês)":`Grupo na escala ${nomeEscala(proximoDia21())}`}, h(Select,{value:form.grupo,onChange:e=>setForm(f=>({...f,grupo:e.target.value}))}, h("option",{value:"par"},"Par"), h("option",{value:"impar"},"Ímpar"))),
+          precisaCiclo(form.regime) && h(Field,{label:"Turno 12x48"}, h(Select,{value:form.grupo48,onChange:e=>setForm(f=>({...f,grupo48:e.target.value}))},
+            h("option",{value:"A"},"Grupo A"), h("option",{value:"B"},"Grupo B"), h("option",{value:"C"},"Grupo C"), h("option",{value:"data"},"Pela data do 1º plantão"))),
+          precisaCiclo(form.regime) && form.grupo48==="data" && h(Field,{label:"Início do ciclo (1º dia de trabalho)"}, h(Input,{type:"date",value:form.ciclo_inicio,onChange:e=>setForm(f=>({...f,ciclo_inicio:e.target.value}))})),
+          (precisaParidade(form.regime)||(precisaCiclo(form.regime)&&form.grupo48!=="data")) && h(PreviaPlantoes,{colab:{regime:form.regime,grupo:precisaParidade(form.regime)?form.grupo:form.grupo48,grupo_ref:proximoDia21()},diaMes}),
           erro && h("p",{style:{fontSize:12,color:danger}},erro),
           h(Button,{primary:true,onClick:cadastrar},"+ Cadastrar")
         )
@@ -308,6 +371,12 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
                 (c.coren||editavel) && h("div",{style:{fontSize:11,fontWeight:400,color:faint,marginTop:2}},
                   c.coren ? `COREN ${c.coren}` : null,
                   editavel && h("button",{className:"btn",onClick:()=>editarCoren(c),title:"Editar COREN",style:{fontSize:11,color:teal,marginLeft:c.coren?6:0}}, c.coren?"✎":"+ COREN")
+                ),
+                (c.matricula||c.supervisor||editavel) && h("div",{style:{fontSize:11,fontWeight:400,color:faint,marginTop:2}},
+                  c.matricula ? `Mat. ${c.matricula}` : null,
+                  editavel && h("button",{className:"btn",onClick:()=>editarCampo(c,"matricula","Matrícula"),title:"Editar matrícula",style:{fontSize:11,color:teal,marginLeft:c.matricula?6:0}}, c.matricula?"✎":"+ Matrícula"),
+                  c.supervisor ? h("span",{style:{marginLeft:8}},`Sup. ${c.supervisor}`) : null,
+                  editavel && h("button",{className:"btn",onClick:()=>editarCampo(c,"supervisor","Supervisor"),title:"Editar supervisor",style:{fontSize:11,color:teal,marginLeft:6}}, c.supervisor?"✎":"+ Supervisor")
                 )
               ),
               h("td",{style:{padding:"10px 16px",color:muted,...truncar},title:c.setor},
@@ -319,9 +388,9 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
               h("td",{style:{padding:"10px 16px",color:muted,...truncar},title:c.cargo},c.cargo),
               h("td",{style:{padding:"10px 16px"}}, h("span",{style:{fontSize:12,padding:"2px 8px",borderRadius:10,background:r.cor+"1A",color:r.cor,display:"inline-block",maxWidth:"100%",...truncar},title:r.label},r.label)),
               h("td",{style:{padding:"10px 16px"}},
-                (editavel && c.situacao==="A") ? h(ConfigInline,{colaborador:c,onSalvar:patch=>salvarConfig(c,patch)}) :
+                (editavel && c.situacao==="A") ? h(ConfigInline,{colaborador:c,diaMes,onSalvar:patch=>salvarConfig(c,patch)}) :
                 c.precisaConfiguracao ? h("span",{style:{fontSize:10,color:danger}},"⚠ pendente") :
-                h("span",{style:{fontSize:12,color:faint}}, precisaParidade(c.regime) ? `${rotuloGrupo(grupoNaEscala(c,proximoDia21()))} (${nomeEscala(proximoDia21())})` : (c.ciclo_inicio || "—"))
+                h("span",{style:{fontSize:12,color:faint}}, precisaParidade(c.regime) ? (diaMes ? rotuloGrupo(c.grupo) : `${rotuloGrupo(grupoNaEscala(c,proximoDia21()))} (${nomeEscala(proximoDia21())})`) : (GRUPOS_48.includes(c.grupo) ? `Grupo ${c.grupo}` : c.ciclo_inicio || "—"))
               ),
               h("td",{style:{padding:"10px 16px",textAlign:"right",whiteSpace:"nowrap"}},
                 editavel ? h("button",{className:"btn",onClick:()=>remover(c.id),style:{color:danger},title:"Remover"},"🗑") : h("span",{style:{color:faint}},"🔒")
@@ -336,11 +405,22 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
   );
 }
 
-function ConfigInline({colaborador,onSalvar}){
+function ConfigInline({colaborador,diaMes,onSalvar}){
   const ref = proximoDia21();
-  const [grupo,setGrupo]=useState(grupoNaEscala(colaborador,ref)||"par");
+  const [grupo,setGrupo]=useState((diaMes?colaborador.grupo:grupoNaEscala(colaborador,ref))||"par");
   const [ciclo,setCiclo]=useState(colaborador.ciclo_inicio||"");
+  const [g48,setG48]=useState(GRUPOS_48.includes(colaborador.grupo)?colaborador.grupo:(colaborador.ciclo_inicio?"data":""));
   const corBorda = colaborador.precisaConfiguracao ? danger : line;
+  if (precisaParidade(colaborador.regime) && diaMes){
+    return h("select",{value:grupo,onChange:e=>{setGrupo(e.target.value);onSalvar({grupo:e.target.value,grupo_ref:null});},style:{fontSize:12,border:`1px solid ${corBorda}`,borderRadius:4,padding:"4px 6px"}},
+      h("option",{value:"par"},"Par"), h("option",{value:"impar"},"Ímpar"));
+  }
+  if (precisaCiclo(colaborador.regime)){
+    return h("div",{style:{display:"flex",flexDirection:"column",gap:2}},
+      h("select",{value:g48,onChange:e=>{const v=e.target.value; setG48(v); if(v!=="data"&&v) onSalvar({grupo:v,ciclo_inicio:null});},style:{fontSize:12,border:`1px solid ${corBorda}`,borderRadius:4,padding:"4px 6px"}},
+        h("option",{value:""},"Escolha…"), h("option",{value:"A"},"Grupo A"), h("option",{value:"B"},"Grupo B"), h("option",{value:"C"},"Grupo C"), h("option",{value:"data"},"Por data")),
+      g48==="data" && h("input",{type:"date",value:ciclo,onChange:e=>{setCiclo(e.target.value);onSalvar({ciclo_inicio:e.target.value,grupo:null});},style:{fontSize:12,border:`1px solid ${corBorda}`,borderRadius:4,padding:"4px 6px"}}));
+  }
   if (precisaParidade(colaborador.regime)){
     return h("div",{style:{display:"flex",flexDirection:"column",gap:2}},
       h("select",{value:grupo,onChange:e=>{setGrupo(e.target.value);onSalvar({grupo:e.target.value,grupo_ref:ref});},style:{fontSize:12,border:`1px solid ${corBorda}`,borderRadius:4,padding:"4px 6px"}},
@@ -361,7 +441,8 @@ function proximoDia21(){
   return base.toISOString().slice(0,10);
 }
 
-function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
+function NovaEscala({token,gestor,unidade,colaboradores,podeEditar,onGerada}){
+  const diaMes = unidade && unidade.regra_paridade==="dia_mes";
   const [inicio,setInicio]=useState(proximoDia21());
   const [setoresSel,setSetoresSel]=useState([]);
   const [responsavel,setResponsavel]=useState("");
@@ -426,7 +507,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
                 style:{display:"flex",alignItems:"center",gap:8,textAlign:"left",fontSize:14,padding:"8px 12px",borderRadius:6,border:`1px solid ${incluido?r.cor:line}`,background:incluido?r.cor+"12":"transparent"}},
                 h("span",{style:{width:16,height:16,borderRadius:3,background:incluido?r.cor:"#EDEFEE",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:11,flexShrink:0}}, incluido?"✓":""),
                 h("span",{style:{flex:1}},c.nome),
-                !bloqueado && precisaParidade(c.regime) && h("span",{style:{fontSize:10,color:r.cor,fontWeight:600}},rotuloGrupo(grupoNaEscala(c,inicio)).toUpperCase()),
+                !bloqueado && precisaParidade(c.regime) && h("span",{style:{fontSize:10,color:r.cor,fontWeight:600}},rotuloGrupo(diaMes?c.grupo:grupoNaEscala(c,inicio)).toUpperCase()),
                 bloqueado && h("span",{style:{fontSize:10,color:danger}},"⚠ falta configurar")
               );
             })
@@ -476,10 +557,15 @@ function VisaoEscala({token,gestor,podeEditar}){
     const sts = grade && grade.escala ? (grade.escala.setores&&grade.escala.setores.length?grade.escala.setores:[grade.escala.setor]) : [setorAtivo];
     return sts.every(st=>podeEditar(st));
   }
-  async function marcarOverride(alocacaoId,dia,atual){
+  // clique no dia: menu rápido para lançar um código (AT, FI, FE, FF…) ou restaurar o padrão
+  const [menuDia,setMenuDia]=useState(null);
+  function abrirMenuDia(linha,dia,di){
     if(!podeEditarEsc()) return;
-    const seq=[null,"FE","FF"]; const proximo=seq[(seq.indexOf(atual)+1)%seq.length];
-    await api(`/api/alocacoes/${alocacaoId}/override`,token,{method:"PUT",body:JSON.stringify({dia,codigo:proximo})});
+    setMenuDia({alocacaoId:linha.alocacaoId,nome:linha.colaborador.nome,dia,atual:linha.dias[di],marca:(linha.marcas||[])[di]});
+  }
+  async function marcarOverride(alocacaoId,dia,codigo){
+    setMenuDia(null);
+    await api(`/api/alocacoes/${alocacaoId}/override`,token,{method:"PUT",body:JSON.stringify({dia,codigo})});
     setGrade(await api(`/api/escalas/${escalaId}/grade`,token));
   }
   function abrirPainelFerias(){
@@ -519,7 +605,7 @@ function VisaoEscala({token,gestor,podeEditar}){
   async function exportarPdf(){
     setExportando(true);
     try{
-      const res = await fetch(`/api/escalas/${escalaId}/pdf`, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await fetch(comUnidade(`/api/escalas/${escalaId}/pdf`), { headers: { Authorization: `Bearer ${token}` } });
       if(!res.ok) throw new Error("Falha ao gerar PDF");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -552,6 +638,10 @@ function VisaoEscala({token,gestor,podeEditar}){
   );
 
   if (!grade) return h("div",null, header, seletorPeriodos, h(Carregando));
+  const legendaDe = Object.fromEntries((grade.legenda||[]).map(l=>[l.codigo,l]));
+  const feriadoDe = Object.fromEntries((grade.feriados||[]).map(f=>[f.dia,f.descricao]));
+  const cfgUn = (grade.unidade&&grade.unidade.config)||{};
+  const destacar16 = cfgUn.destacar16!==undefined ? !!cfgUn.destacar16 : !(grade.unidade&&grade.unidade.id==="TERRA_FIRME");
 
   const linhaResponsavel = h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8,marginBottom:12}},
     h("p",{style:{fontSize:12,color:muted,display:"flex",gap:6,alignItems:"center",margin:0}},
@@ -576,8 +666,9 @@ function VisaoEscala({token,gestor,podeEditar}){
           h("th",{style:{position:"sticky",left:0,textAlign:"left",padding:"8px 12px",background:tealDeep,color:"#fff",minWidth:210}},"Colaborador"),
           grade.dias.map((dia,i)=>{
             const wd = new Date(dia+"T00:00:00").getDay();
-            const bg = wd===0?sunday:wd===6?saturday:tealDeep;
-            return h("th",{key:i,style:{padding:"4px 6px",background:bg,color:"#fff",minWidth:30,textAlign:"center",fontWeight:400}},
+            const fer = feriadoDe[dia];
+            const bg = fer?COR_FERIADO:wd===0?sunday:wd===6?saturday:tealDeep;
+            return h("th",{key:i,title:fer?`Feriado: ${fer}`:undefined,style:{padding:"4px 6px",background:bg,color:"#fff",minWidth:30,textAlign:"center",fontWeight:400}},
               h("div",{style:{fontSize:9,opacity:.85}},WEEKDAYS[wd]), h("div",{style:{fontFamily:"monospace"}},dia.slice(-2)));
           })
         )),
@@ -592,12 +683,17 @@ function VisaoEscala({token,gestor,podeEditar}){
               grade.dias.map((dia,di)=>{
                 const code = linha.dias[di];
                 const wd = new Date(dia+"T00:00:00").getDay(); const weekend = wd===0||wd===6;
-                let color = faint;
-                if(code===r.codigo) color=r.cor;
+                let color = faint, bg = weekend?(wd===0?sunday+"12":saturday+"12"):"transparent";
+                if(code===r.codigo || (legendaDe[code]&&legendaDe[code].conta==="plantao")) color=r.cor;
                 if(code==="FE") color="#8B5CF6";
                 if(code==="FF") color="#B45309";
-                return h("td",{key:di,onClick:()=>marcarOverride(linha.alocacaoId,dia,(code==="FE"||code==="FF")?code:null),
-                  style:{textAlign:"center",fontFamily:"monospace",padding:"6px 0",color,fontWeight:code==="F"?400:600,cursor:podeEditarEsc()?"pointer":"default",background:weekend?(wd===0?sunday+"12":saturday+"12"):"transparent",userSelect:"none"}
+                const leg = legendaDe[code];
+                if(leg && leg.cor_fundo && leg.cor_fundo.toUpperCase()!=="#FFFFFF" && code!=="FE"){ bg=leg.cor_fundo; color=leg.cor_texto||ink; }
+                const eh16 = linha.dia16===di && destacar16;
+                if(eh16){ bg=COR_16; color="#fff"; }
+                const marca = (linha.marcas||[])[di];
+                return h("td",{key:di,onClick:()=>abrirMenuDia(linha,dia,di),title:eh16?"16º plantão do período":marca==="ocorrencia"?"Ocorrência lançada":marca==="ajuste"?"Ajustado na grade":undefined,
+                  style:{textAlign:"center",fontFamily:"monospace",padding:"6px 0",color,fontWeight:code==="F"?400:600,cursor:podeEditarEsc()?"pointer":"default",background:bg,userSelect:"none",textDecoration:marca?"underline":"none"}
                 },code);
               })
             );
@@ -612,7 +708,7 @@ function VisaoEscala({token,gestor,podeEditar}){
       const wd = new Date(dia+"T00:00:00").getDay();
       const trabalhando = grade.linhas
         .map(linha=>({ linha, code: linha.dias[di] }))
-        .filter(({code})=>code!=="F");
+        .filter(({code})=>legendaDe[code] ? legendaDe[code].conta==="plantao" : code!=="F");
       const corFaixa = wd===0?sunday:wd===6?saturday:tealDeep;
       return h("div",{key:dia,style:{background:panel,border:`1px solid ${line}`,borderRadius:8,overflow:"hidden"}},
         h("div",{style:{background:corFaixa,color:"#fff",padding:"6px 12px",fontSize:12,fontWeight:600,display:"flex",gap:8,alignItems:"center"}},
@@ -657,32 +753,56 @@ function VisaoEscala({token,gestor,podeEditar}){
     )
   );
 
-  return h("div",null, header, seletorPeriodos, linhaResponsavel, painel, modo==="grade"?tabela:porDia, h(Legenda));
+  const menu = menuDia && h("div",{className:"modal-bg",onClick:()=>setMenuDia(null)},
+    h("div",{className:"modal",style:{maxWidth:420},onClick:e=>e.stopPropagation()},
+      h("div",{style:{fontSize:14,fontWeight:600}},menuDia.nome),
+      h("p",{style:{fontSize:12,color:muted,margin:"4px 0 12px"}},`${WEEKDAYS[new Date(menuDia.dia+"T00:00:00").getDay()]} ${fmtBR(menuDia.dia)} · atual: ${menuDia.atual}${menuDia.marca==="ocorrencia"?" (ocorrência lançada — edite na aba Ocorrências)":""}`),
+      h("div",{style:{display:"flex",flexWrap:"wrap",gap:6}},
+        (grade.legenda||[]).map(l=>h("button",{key:l.codigo,className:"btn",onClick:()=>marcarOverride(menuDia.alocacaoId,menuDia.dia,l.codigo),title:l.descricao,
+          style:{fontSize:12,fontFamily:"monospace",fontWeight:600,padding:"6px 10px",borderRadius:6,border:`1px solid ${line}`,background:l.cor_fundo,color:l.cor_texto}},l.codigo))),
+      h("div",{style:{display:"flex",justifyContent:"space-between",marginTop:16}},
+        h(Button,{onClick:()=>marcarOverride(menuDia.alocacaoId,menuDia.dia,null),style:{fontSize:12,padding:"6px 10px"}},"↺ Restaurar padrão"),
+        h(Button,{onClick:()=>setMenuDia(null),style:{fontSize:12,padding:"6px 10px"}},"Fechar"))
+    ));
+
+  return h("div",null, header, seletorPeriodos, linhaResponsavel, painel, modo==="grade"?tabela:porDia, h(Legenda,{legenda:grade.legenda,feriados:grade.feriados.length>0,destacar16}), menu);
 }
 
-function Legenda(){
+const COR_FERIADO="#0070C0", COR_16="#1E2A78";
+function Legenda({legenda,feriados,destacar16}){
   const items=[{c:amber,l:"PD / PD48 — Diurno"},{c:indigo,l:"PN / PN48 — Noturno"},{c:verde,l:"EXP — Administrativo"},{c:rosa,l:"EXP4 — Parcial"},{c:faint,l:"F — Folga"},{c:"#8B5CF6",l:"FE — Férias"},{c:"#B45309",l:"FF — Folga em feriado"}];
+  (legenda||[]).forEach(l=>{ if(l.cor_fundo&&l.cor_fundo.toUpperCase()!=="#FFFFFF"&&l.codigo!=="FE") items.push({c:l.cor_fundo,l:`${l.codigo} — ${l.descricao.toLowerCase()}`}); });
+  if(feriados) items.push({c:COR_FERIADO,l:"Feriado"});
+  if(destacar16) items.push({c:COR_16,l:"16º plantão"});
+  items.push({c:ink,l:"Sublinhado = ocorrência/ajuste"});
   return h("div",{style:{marginTop:16,display:"flex",flexWrap:"wrap",gap:"8px 20px",fontSize:12,color:muted}},
     items.map(it=>h("div",{key:it.l,style:{display:"flex",alignItems:"center",gap:6}}, h("span",{style:{width:9,height:9,background:it.c,display:"inline-block",borderRadius:2}}), it.l))
   );
 }
 
 // =================================================================== Gestores
-function Gestores({token,colaboradores}){
-  const [gestores,setGestores]=useState([]);
+function Gestores({token,colaboradores,unidadeId,unidades}){
+  const [todos,setTodos]=useState([]);
   const [carregando,setCarregando]=useState(true);
   const [form,setForm]=useState({nome:"",email:"",senha:"",is_admin:false,setores:[]});
   const [erro,setErro]=useState(null);
-  const setoresExistentes=[...new Set(colaboradores.map(c=>c.setor))];
+  const [setoresUnidade,setSetoresUnidade]=useState([]);
+  const setoresExistentes=[...new Set([...colaboradores.map(c=>c.setor),...setoresUnidade])].sort();
+  // cada gestor pertence a uma unidade; admins aparecem em todas
+  const gestores=todos.filter(g=>g.is_admin||(g.unidade||"TERRA_FIRME")===unidadeId);
 
-  async function recarregar(){ setGestores(await api("/api/gestores",token)); }
-  useEffect(()=>{ recarregar().finally(()=>setCarregando(false)); },[]);
+  async function recarregar(){ setTodos(await api("/api/gestores",token)); }
+  useEffect(()=>{ api("/api/setores",token).then(setSetoresUnidade).catch(()=>{}); recarregar().finally(()=>setCarregando(false)); },[]);
+  async function mudarUnidade(g,u){
+    if(!window.confirm(`Mover ${g.nome} para ${u}? Os setores marcados serão desmarcados.`)) return;
+    try{ await api(`/api/gestores/${g.id}/unidade`,token,{method:"PATCH",body:JSON.stringify({unidade:u})}); recarregar(); }catch(e){ setErro(e.message); }
+  }
 
   function toggleSetorForm(s){ setForm(f=>({...f,setores:f.setores.includes(s)?f.setores.filter(x=>x!==s):[...f.setores,s]})); }
   async function cadastrar(){
     setErro(null);
     if(!form.nome.trim()||!form.email.trim()||!form.senha.trim()) return;
-    try{ await api("/api/gestores",token,{method:"POST",body:JSON.stringify(form)}); setForm({nome:"",email:"",senha:"",is_admin:false,setores:[]}); recarregar(); }
+    try{ await api("/api/gestores",token,{method:"POST",body:JSON.stringify({...form,unidade:unidadeId})}); setForm({nome:"",email:"",senha:"",is_admin:false,setores:[]}); recarregar(); }
     catch(e){ setErro(e.message); }
   }
   async function toggleSetorGestor(g,s){
@@ -717,7 +837,9 @@ function Gestores({token,colaboradores}){
           gestores.map(g=>h("tr",{key:g.id,style:{borderTop:`1px solid ${line}`}},
             h("td",{style:{padding:"10px 16px"}},
               h("div",{style:{fontWeight:500}}, g.nome, g.is_admin && h("span",{style:{marginLeft:6,fontSize:10,padding:"2px 6px",borderRadius:10,background:teal+"1A",color:teal}},"ADMIN")),
-              h("div",{style:{fontSize:12,color:faint}},g.email)
+              h("div",{style:{fontSize:12,color:faint}},g.email),
+              !g.is_admin && unidades.length>1 && h("select",{value:g.unidade||"TERRA_FIRME",onChange:e=>mudarUnidade(g,e.target.value),style:{marginTop:4,fontSize:11,border:`1px solid ${line}`,borderRadius:4,padding:"2px 4px"}},
+                unidades.map(u=>h("option",{key:u.id,value:u.id},u.nome)))
             ),
             h("td",{style:{padding:"10px 16px"}},
               g.is_admin ? h("span",{style:{fontSize:12,color:faint}},"todos") :
@@ -733,6 +855,285 @@ function Gestores({token,colaboradores}){
       )
     )
   );
+}
+
+// ============================================================ Painel Geral
+const MESES_NOME = ["JANEIRO","FEVEREIRO","MARÇO","ABRIL","MAIO","JUNHO","JULHO","AGOSTO","SETEMBRO","OUTUBRO","NOVEMBRO","DEZEMBRO"];
+function inicioPeriodoAtual(){
+  const hoje=new Date(); const a=hoje.getFullYear(), m=hoje.getMonth(), d=hoje.getDate();
+  const base = d>=21 ? new Date(Date.UTC(a,m,21)) : new Date(Date.UTC(a,m-1,21));
+  return base.toISOString().slice(0,10);
+}
+function moverPeriodo(inicio,n){ const [a,m]=inicio.split("-").map(Number); return new Date(Date.UTC(a,m-1+n,21)).toISOString().slice(0,10); }
+const fmtBRc = iso => { const [y,m,d]=iso.split("-"); return `${d}/${m}/${y}`; };
+function NavegadorPeriodo({inicio,setInicio}){
+  const fim=fimDoCiclo(inicio); const mesFim=MESES_NOME[Number(fim.slice(5,7))-1];
+  return h("div",{style:{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}},
+    h(Button,{onClick:()=>setInicio(moverPeriodo(inicio,-1)),style:{padding:"4px 10px"}},"◀"),
+    h("span",{style:{fontSize:13,fontWeight:600,minWidth:200,textAlign:"center"}},`${mesFim} · ${fmtBR(inicio)} a ${fmtBR(fim)}`),
+    h(Button,{onClick:()=>setInicio(moverPeriodo(inicio,1)),style:{padding:"4px 10px"}},"▶"),
+    h(Button,{onClick:()=>setInicio(inicioPeriodoAtual()),style:{padding:"4px 10px",fontSize:12}},"Atual"));
+}
+const corPresenca = p => p===null?faint : p>=95?verde : p>=85?amber : danger;
+
+function PainelGeral({token,unidade,irPara}){
+  const [inicio,setInicio]=useState(inicioPeriodoAtual());
+  const [setor,setSetor]=useState("");
+  const [setores,setSetores]=useState([]);
+  const [dados,setDados]=useState(null);
+  const [erro,setErro]=useState(null);
+  const [verPresenca,setVerPresenca]=useState(false);
+  useEffect(()=>{ api("/api/setores",token).then(setSetores).catch(()=>{}); },[]);
+  useEffect(()=>{
+    setDados(null); setErro(null);
+    api(`/api/painel?inicio=${inicio}${setor?`&setor=${encodeURIComponent(setor)}`:""}`,token).then(setDados).catch(e=>setErro(e.message));
+  },[inicio,setor]);
+
+  const topo = h("div",{style:{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:12,marginBottom:16,alignItems:"center"}},
+    h(NavegadorPeriodo,{inicio,setInicio}),
+    h("div",{style:{minWidth:220}}, h(Select,{value:setor,onChange:e=>setSetor(e.target.value)}, h("option",{value:""},"Todos os setores"), setores.map(st=>h("option",{key:st,value:st},st)))));
+  if(erro) return h("div",null,topo,h("p",{style:{color:danger,fontSize:13}},erro));
+  if(!dados) return h("div",null,topo,h(Carregando));
+
+  const legendaDe = Object.fromEntries((dados.legenda||[]).map(l=>[l.codigo,l]));
+  const kpi=(titulo,valor,extra,cor)=>h("div",{className:"card"},
+    h("div",{style:{fontSize:12,color:muted,display:"flex",justifyContent:"space-between"}},titulo,extra||null),
+    h("div",{className:"kpi-num",style:{color:cor||ink}},valor));
+  const ocorrCodigos = Object.keys(dados.totaisCodigo).filter(c=>c!=="FF").sort();
+  const al = dados.alertas;
+  const alertasLista = [
+    ...al.diasSemCobertura.slice(0,30).map(a=>({cor:danger,t:`${fmtBR(a.dia)} sem cobertura no ${a.periodo}`})),
+    ...(al.diasSemCobertura.length>30?[{cor:danger,t:`… e mais ${al.diasSemCobertura.length-30} dia(s) sem cobertura`}]:[]),
+    ...al.plantao16.map(a=>({cor:COR_16,t:`${a.nome} completa o 16º plantão em ${fmtBR(a.dia)}`})),
+    ...al.semConfiguracao.map(a=>({cor:amber,t:`${a.nome} (${a.setor}) sem turno configurado`})),
+    ...al.semMatricula.map(a=>({cor:faint,t:`${a.nome} (${a.setor}) sem matrícula`})),
+  ];
+
+  return h("div",null, topo,
+    h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))",gap:12}},
+      kpi("Presença da equipe", dados.presencaGeral===null?"—":`${dados.presencaGeral}%`,
+        h("button",{className:"btn",onClick:()=>setVerPresenca(true),title:"Presença por colaborador",style:{fontSize:12,color:teal,fontWeight:700}},"(%)"), corPresenca(dados.presencaGeral)),
+      kpi("Colaboradores ativos", dados.contagem.ativos),
+      kpi("Diurno / Noturno / Adm.", `${dados.contagem.diurno} / ${dados.contagem.noturno} / ${dados.contagem.administrativo}`),
+      kpi("Plantões programados", dados.contagem.plantoesProgramados),
+      ...ocorrCodigos.map(c=>kpi(`${c} — ${(legendaDe[c]&&legendaDe[c].descricao||"").toLowerCase()}`, `${dados.totaisCodigo[c]} dia(s)`))
+    ),
+    h("div",{className:"card",style:{marginTop:16}},
+      h("div",{style:{fontSize:14,fontWeight:600,marginBottom:8}},"Cobertura diária (profissionais trabalhando)"),
+      h("div",{style:{overflowX:"auto"}},
+        h("table",{style:{fontSize:11}},
+          h("thead",null,h("tr",null, h("th",{style:{textAlign:"left",padding:"4px 8px"}},""),
+            dados.dias.map(d=>{ const wd=new Date(d+"T00:00:00").getDay(); return h("th",{key:d,style:{padding:"2px 4px",minWidth:24,color:wd===0?sunday:wd===6?saturday:muted,fontWeight:500}}, h("div",{style:{fontSize:9}},WEEKDAYS[wd]), d.slice(-2)); }))),
+          h("tbody",null, ["diurno","noturno","administrativo"].filter(p=>dados.contagem[p]>0).map(p=>h("tr",{key:p},
+            h("td",{style:{padding:"4px 8px",fontWeight:600,textTransform:"capitalize"}},p),
+            dados.cobertura.map(cb=>h("td",{key:cb.dia,style:{textAlign:"center",padding:"4px 0",fontFamily:"monospace",fontWeight:600,
+              background:cb[p]===0&&p!=="administrativo"?danger:"transparent",color:cb[p]===0&&p!=="administrativo"?"#fff":ink}},cb[p])))))
+        ))),
+    h("div",{style:{display:"grid",gridTemplateColumns:window.innerWidth>900?"1fr 1fr":"1fr",gap:16,marginTop:16}},
+      h("div",{className:"card"},
+        h("div",{style:{fontSize:14,fontWeight:600,marginBottom:8}},`Alertas (${alertasLista.length})`),
+        alertasLista.length===0 ? h("p",{style:{fontSize:13,color:faint}},"Nenhum alerta neste período.") :
+        h("div",{style:{maxHeight:260,overflowY:"auto"}}, alertasLista.map((a,i)=>h("div",{key:i,style:{fontSize:12,padding:"4px 0",borderTop:i?`1px solid ${line}`:"none",display:"flex",gap:8,alignItems:"center"}},
+          h("span",{style:{width:8,height:8,borderRadius:4,background:a.cor,flexShrink:0}}),a.t)))),
+      h("div",{className:"card"},
+        h("div",{style:{fontSize:14,fontWeight:600,marginBottom:8}},"Ações rápidas"),
+        h("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}},
+          h(Button,{primary:true,onClick:()=>irPara("ocorrencias")},"+ Lançar ocorrência"),
+          h(Button,{onClick:()=>irPara("escala")},"Abrir escala"),
+          h(Button,{onClick:()=>irPara("nova")},"Gerar escala")),
+        h("p",{style:{fontSize:12,color:muted,marginTop:12}},"Presença = plantões cumpridos (inclui PT) ÷ plantões previstos pelo turno. Dias de férias não entram na conta."))
+    ),
+    verPresenca && h("div",{className:"modal-bg",onClick:()=>setVerPresenca(false)},
+      h("div",{className:"modal",onClick:e=>e.stopPropagation()},
+        h("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:12}}, h("strong",null,"Presença por colaborador"), h(Button,{onClick:()=>setVerPresenca(false),style:{padding:"2px 10px"}},"✕")),
+        h("table",{style:{width:"100%",fontSize:12}},
+          h("thead",null,h("tr",{style:{background:"#F1F4F3"}},["Colaborador","Setor","Previstos","Cumpridos","Ausências","Presença"].map(t=>h("th",{key:t,style:{textAlign:"left",padding:"6px 8px",color:muted,fontWeight:500}},t)))),
+          h("tbody",null,[...dados.presenca].sort((a,b)=>(a.percentual??101)-(b.percentual??101)).map(p=>h("tr",{key:p.id,style:{borderTop:`1px solid ${line}`}},
+            h("td",{style:{padding:"6px 8px"}},p.nome), h("td",{style:{padding:"6px 8px",color:muted}},p.setor),
+            h("td",{style:{padding:"6px 8px"}},p.previstos), h("td",{style:{padding:"6px 8px"}},p.cumpridos),
+            h("td",{style:{padding:"6px 8px"}},Object.entries(p.ausencias).map(([c,n])=>`${c}: ${n}`).join(" · ")||"—"),
+            h("td",{style:{padding:"6px 8px",minWidth:120}}, p.percentual===null?"—":h("div",{style:{display:"flex",alignItems:"center",gap:6}},
+              h("div",{style:{flex:1,height:6,background:"#EDEFEE",borderRadius:3}},h("div",{style:{width:Math.min(100,p.percentual)+"%",height:6,borderRadius:3,background:corPresenca(p.percentual)}})),
+              h("span",{style:{color:corPresenca(p.percentual),fontWeight:600}},p.percentual+"%")))
+          )))
+        )))
+  );
+}
+
+// ============================================================== Ocorrências
+function Ocorrencias({token,colaboradores,podeEditar}){
+  const [inicioPer,setInicioPer]=useState(inicioPeriodoAtual());
+  const [somentePeriodo,setSomentePeriodo]=useState(true);
+  const [lista,setLista]=useState(null);
+  const [legenda,setLegenda]=useState([]);
+  const vazio={id:null,colaborador_id:"",inicio:"",fim:"",codigo:"AT",obs:""};
+  const [form,setForm]=useState(vazio);
+  const [msg,setMsg]=useState(null);
+  const [salvando,setSalvando]=useState(false);
+  const editaveis = colaboradores.filter(c=>c.situacao==="A"&&podeEditar(c.setor)).sort((a,b)=>a.nome.localeCompare(b.nome));
+  async function recarregar(){
+    const q = somentePeriodo ? `?inicio=${inicioPer}&fim=${fimDoCiclo(inicioPer)}` : "";
+    setLista(await api(`/api/ocorrencias${q}`,token));
+  }
+  useEffect(()=>{ api("/api/legenda",token).then(setLegenda).catch(()=>{}); },[]);
+  useEffect(()=>{ setLista(null); recarregar().catch(e=>setMsg({erro:true,t:e.message})); },[inicioPer,somentePeriodo]);
+  const codigosOcorrencia = legenda.filter(l=>!["F","PD","PN","PD48","PN48","EXP","EXP4"].includes(l.codigo));
+  const legendaDe = Object.fromEntries(legenda.map(l=>[l.codigo,l]));
+
+  async function salvar(){
+    setMsg(null);
+    if(!form.colaborador_id) return setMsg({erro:true,t:"Escolha o colaborador."});
+    if(!form.inicio) return setMsg({erro:true,t:"Informe a data de início."});
+    if(form.fim && form.fim<form.inicio) return setMsg({erro:true,t:"A data final deve ser igual ou posterior à inicial."});
+    setSalvando(true);
+    try{
+      const body=JSON.stringify({colaborador_id:form.colaborador_id,inicio:form.inicio,fim:form.fim||form.inicio,codigo:form.codigo,obs:form.obs});
+      if(form.id) await api(`/api/ocorrencias/${form.id}`,token,{method:"PUT",body});
+      else await api("/api/ocorrencias",token,{method:"POST",body});
+      setMsg({erro:false,t:form.id?"Ocorrência atualizada.":"Ocorrência lançada."}); setForm(vazio); recarregar();
+    }catch(e){ setMsg({erro:true,t:e.message}); }
+    finally{ setSalvando(false); }
+  }
+  async function excluir(o){
+    if(!window.confirm(`Excluir a ocorrência ${o.codigo} de ${o.nome} (${fmtBR(o.inicio)} a ${fmtBR(o.fim)})?`)) return;
+    try{ await api(`/api/ocorrencias/${o.id}`,token,{method:"DELETE"}); recarregar(); }catch(e){ setMsg({erro:true,t:e.message}); }
+  }
+  const nDias = o => Math.round((new Date(o.fim+"T00:00:00")-new Date(o.inicio+"T00:00:00"))/86400000)+1;
+
+  return h("div",{style:{display:"grid",gridTemplateColumns:window.innerWidth>1024?"320px 1fr":"1fr",gap:24}},
+    h("div",{className:"card",style:{height:"fit-content"}},
+      h("h2",{style:{fontSize:14,fontWeight:600,marginBottom:4}},form.id?"Editar ocorrência":"Lançar ocorrência"),
+      h("p",{style:{fontSize:12,color:muted,marginBottom:12}},"Substitui o código da escala nos dias informados. Se duas caírem no mesmo dia, vale a última lançada."),
+      h("div",{style:{display:"flex",flexDirection:"column",gap:12}},
+        h(Field,{label:"Colaborador"}, h(Select,{value:form.colaborador_id,onChange:e=>setForm(f=>({...f,colaborador_id:e.target.value}))},
+          h("option",{value:""},"Selecione…"), editaveis.map(c=>h("option",{key:c.id,value:c.id},`${c.nome} — ${c.setor}`)))),
+        h(Field,{label:"Data início"}, h(Input,{type:"date",value:form.inicio,onChange:e=>setForm(f=>({...f,inicio:e.target.value}))})),
+        h(Field,{label:"Data fim (em branco = um dia)"}, h(Input,{type:"date",value:form.fim,onChange:e=>setForm(f=>({...f,fim:e.target.value}))})),
+        h(Field,{label:"Código"}, h(Select,{value:form.codigo,onChange:e=>setForm(f=>({...f,codigo:e.target.value}))},
+          codigosOcorrencia.map(l=>h("option",{key:l.codigo,value:l.codigo},`${l.codigo} — ${l.descricao}`)))),
+        h(Field,{label:"Observação"}, h(Input,{value:form.obs,onChange:e=>setForm(f=>({...f,obs:e.target.value}))})),
+        msg && h("p",{style:{fontSize:12,color:msg.erro?danger:verde,margin:0}},msg.t),
+        h("div",{style:{display:"flex",gap:8}},
+          form.id && h(Button,{onClick:()=>setForm(vazio),style:{flex:1}},"Cancelar"),
+          h(Button,{primary:true,onClick:salvar,disabled:salvando,style:{flex:1}}, salvando?h(Spinner):null, form.id?" Salvar":" + Lançar"))
+      )),
+    h("div",{style:{minWidth:0}},
+      h("div",{style:{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:12,marginBottom:12,alignItems:"center"}},
+        somentePeriodo ? h(NavegadorPeriodo,{inicio:inicioPer,setInicio:setInicioPer}) : h("span",{style:{fontSize:13,color:muted}},"Todas as ocorrências"),
+        h("label",{style:{fontSize:13,display:"flex",gap:6,alignItems:"center",cursor:"pointer"}}, h("input",{type:"checkbox",checked:somentePeriodo,onChange:e=>setSomentePeriodo(e.target.checked)}),"Somente o período selecionado")),
+      !lista ? h(Carregando) : lista.length===0 ? h(EmptyHint,{text:"Nenhuma ocorrência lançada."}) :
+      h("div",{className:"card",style:{padding:0,overflowX:"auto"}},
+        h("table",{style:{width:"100%",fontSize:13}},
+          h("thead",null,h("tr",{style:{background:"#F1F4F3"}},["Colaborador","Código","Período","Dias","Obs.",""].map(t=>h("th",{key:t,style:{textAlign:"left",padding:"8px 12px",color:muted,fontWeight:500}},t)))),
+          h("tbody",null, lista.map(o=>{ const l=legendaDe[o.codigo]||{}; const ed=podeEditar(o.setor);
+            return h("tr",{key:o.id,style:{borderTop:`1px solid ${line}`}},
+              h("td",{style:{padding:"8px 12px"}}, h("div",{style:{fontWeight:500}},o.nome), h("div",{style:{fontSize:11,color:faint}},o.setor)),
+              h("td",{style:{padding:"8px 12px"}}, h("span",{title:l.descricao,style:{fontFamily:"monospace",fontWeight:700,padding:"2px 8px",borderRadius:4,background:l.cor_fundo||"#eee",color:l.cor_texto||ink,border:`1px solid ${line}`}},o.codigo)),
+              h("td",{style:{padding:"8px 12px",whiteSpace:"nowrap"}}, o.inicio===o.fim?fmtBRc(o.inicio):`${fmtBRc(o.inicio)} a ${fmtBRc(o.fim)}`),
+              h("td",{style:{padding:"8px 12px"}}, nDias(o)),
+              h("td",{style:{padding:"8px 12px",color:muted}}, o.obs||""),
+              h("td",{style:{padding:"8px 12px",whiteSpace:"nowrap",textAlign:"right"}}, ed ? [
+                h("button",{key:"e",className:"btn",onClick:()=>setForm({id:o.id,colaborador_id:o.colaborador_id,inicio:o.inicio,fim:o.fim,codigo:o.codigo,obs:o.obs||""}),style:{color:teal,marginRight:8},title:"Editar"},"✎"),
+                h("button",{key:"x",className:"btn",onClick:()=>excluir(o),style:{color:danger},title:"Excluir"},"🗑")] : h("span",{style:{color:faint}},"🔒")));
+          }))))
+    )
+  );
+}
+
+// ============================================================ Configurações
+function Configuracoes({token,unidade,onSalvo}){
+  const cfg = unidade.config||{};
+  const [form,setForm]=useState({
+    nome:unidade.nome||"", regra_paridade:unidade.regra_paridade||"continua",
+    nomeCabecalho:cfg.nomeCabecalho||"", tituloFormulario:cfg.tituloFormulario||"", tituloEscala:cfg.tituloEscala||"",
+    codigoFormulario:cfg.codigoFormulario||"", endereco:cfg.endereco||"", cep:cfg.cep||"", obs:cfg.obs||"",
+    horarioAdministrativo:cfg.horarioAdministrativo||"", horasPorPlantao:cfg.horasPorPlantao||12,
+    assinaturas:(cfg.assinaturas||[]).join("\n"), destacar16: cfg.destacar16!==undefined?!!cfg.destacar16:unidade.id!=="TERRA_FIRME",
+    trocaAntecedenciaDiasUteis:cfg.trocaAntecedenciaDiasUteis||3, trocaPrazoDevolucaoDias:cfg.trocaPrazoDevolucaoDias||90,
+  });
+  const [msg,setMsg]=useState(null);
+  const [setores,setSetores]=useState([]); const [novoSetor,setNovoSetor]=useState("");
+  const [legenda,setLegenda]=useState([]); const [novoCod,setNovoCod]=useState({codigo:"",descricao:"",cor_fundo:"#FFFFFF",cor_texto:"#000000",conta:"ausencia"});
+  const [feriados,setFeriados]=useState([]); const [novoFer,setNovoFer]=useState({dia:"",descricao:""});
+  const recSet=()=>api("/api/setores",token).then(setSetores);
+  const recLeg=()=>api("/api/legenda",token).then(setLegenda);
+  const recFer=()=>api("/api/feriados",token).then(setFeriados);
+  useEffect(()=>{ recSet(); recLeg(); recFer(); },[]);
+  const F=(k)=>({value:form[k],onChange:e=>setForm(f=>({...f,[k]:e.target.value}))});
+  const erroDe = async (fn)=>{ setMsg(null); try{ await fn(); }catch(e){ setMsg({erro:true,t:e.message}); } };
+
+  async function salvarUnidade(){ await erroDe(async()=>{
+    const {nome,regra_paridade,assinaturas,...resto}=form;
+    await api(`/api/unidades/${unidade.id}`,token,{method:"PUT",body:JSON.stringify({nome,regra_paridade,config:{...resto,
+      horasPorPlantao:Number(resto.horasPorPlantao)||12, trocaAntecedenciaDiasUteis:Number(resto.trocaAntecedenciaDiasUteis)||3, trocaPrazoDevolucaoDias:Number(resto.trocaPrazoDevolucaoDias)||90,
+      assinaturas:assinaturas.split("\n").map(x=>x.trim()).filter(Boolean)}})});
+    setMsg({erro:false,t:"Configurações salvas."}); onSalvo&&onSalvo();
+  }); }
+  const secao=(titulo,...filhos)=>h("div",{className:"card",style:{marginBottom:16}}, h("h2",{style:{fontSize:14,fontWeight:600,marginBottom:12}},titulo), ...filhos);
+  const grid2={display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(240px,1fr))",gap:12};
+
+  return h("div",null,
+    msg && h("p",{style:{fontSize:13,color:msg.erro?danger:verde,marginBottom:12}},msg.t),
+    secao(`Unidade — ${unidade.nome}`,
+      h("div",{style:grid2},
+        h(Field,{label:"Nome da unidade"},h(Input,F("nome"))),
+        h(Field,{label:"Regra do 12x36 (par/ímpar)"}, h(Select,F("regra_paridade"),
+          h("option",{value:"continua"},"Contínua: alterna sem parar entre os meses"),
+          h("option",{value:"dia_mes"},"Pelo dia do mês (ímpar trabalha 31 e 1)"))),
+        h(Field,{label:"Título do formulário (PDF)"},h(Input,F("tituloFormulario"))),
+        h(Field,{label:"Título da escala (PDF)"},h(Input,F("tituloEscala"))),
+        h(Field,{label:"Código do formulário"},h(Input,F("codigoFormulario"))),
+        h(Field,{label:"Endereço (rodapé)"},h(Input,F("endereco"))),
+        h(Field,{label:"CEP (rodapé)"},h(Input,F("cep"))),
+        h(Field,{label:"Horário administrativo"},h(Input,F("horarioAdministrativo"))),
+        h(Field,{label:"Horas por plantão"},h(Input,{type:"number",...F("horasPorPlantao")})),
+        h(Field,{label:"Trocas: antecedência mínima (dias úteis)"},h(Input,{type:"number",...F("trocaAntecedenciaDiasUteis")})),
+        h(Field,{label:"Trocas: prazo de devolução (dias)"},h(Input,{type:"number",...F("trocaPrazoDevolucaoDias")}))),
+      h("div",{style:{...grid2,marginTop:12}},
+        h(Field,{label:"OBS do rodapé"},h("textarea",{rows:3,style:{width:"100%",border:`1px solid ${line}`,borderRadius:6,padding:8},...F("obs")})),
+        h(Field,{label:"Assinaturas (uma por linha)"},h("textarea",{rows:4,style:{width:"100%",border:`1px solid ${line}`,borderRadius:6,padding:8},...F("assinaturas")}))),
+      h("label",{style:{display:"flex",gap:6,alignItems:"center",fontSize:13,marginTop:12}}, h("input",{type:"checkbox",checked:form.destacar16,onChange:e=>setForm(f=>({...f,destacar16:e.target.checked}))}),"Destacar o 16º plantão na escala e no PDF"),
+      h("div",{style:{marginTop:12}}, h(Button,{primary:true,onClick:salvarUnidade},"Salvar configurações"))),
+    secao("Setores",
+      h("div",{style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:12}}, setores.map(st=>h("span",{key:st,style:{fontSize:12,padding:"4px 8px",borderRadius:20,border:`1px solid ${line}`,display:"flex",gap:6,alignItems:"center"}}, st,
+        h("button",{className:"btn",title:"Remover setor",style:{color:danger},onClick:()=>{ if(window.confirm(`Remover o setor ${st}?`)) erroDe(async()=>{ await api(`/api/setores/${encodeURIComponent(st)}`,token,{method:"DELETE"}); recSet(); }); }},"✕")))),
+      h("div",{style:{display:"flex",gap:8}}, h(Input,{value:novoSetor,placeholder:"Novo setor",onChange:e=>setNovoSetor(e.target.value)}),
+        h(Button,{onClick:()=>erroDe(async()=>{ if(!novoSetor.trim()) return; await api("/api/setores",token,{method:"POST",body:JSON.stringify({setor:novoSetor})}); setNovoSetor(""); recSet(); })},"+ Adicionar"))),
+    secao("Legenda (códigos da escala)",
+      h("div",{style:{overflowX:"auto"}}, h("table",{style:{width:"100%",fontSize:13}},
+        h("thead",null,h("tr",{style:{background:"#F1F4F3"}},["Código","Descrição","Fundo","Texto","Conta como",""].map(t=>h("th",{key:t,style:{textAlign:"left",padding:"6px 8px",color:muted,fontWeight:500}},t)))),
+        h("tbody",null, legenda.map(l=>h(LinhaLegenda,{key:l.codigo,l,token,onMudou:recLeg,onErro:t=>setMsg({erro:true,t})}))))),
+      h("div",{style:{display:"flex",gap:8,flexWrap:"wrap",alignItems:"end",marginTop:12}},
+        h(Field,{label:"Novo código"},h(Input,{value:novoCod.codigo,style:{width:90,border:`1px solid ${line}`,borderRadius:6,padding:"6px 10px"},onChange:e=>setNovoCod(n=>({...n,codigo:e.target.value.toUpperCase()}))})),
+        h(Field,{label:"Descrição"},h(Input,{value:novoCod.descricao,onChange:e=>setNovoCod(n=>({...n,descricao:e.target.value}))})),
+        h(Field,{label:"Fundo"},h("input",{type:"color",value:novoCod.cor_fundo,onChange:e=>setNovoCod(n=>({...n,cor_fundo:e.target.value}))})),
+        h(Field,{label:"Texto"},h("input",{type:"color",value:novoCod.cor_texto,onChange:e=>setNovoCod(n=>({...n,cor_texto:e.target.value}))})),
+        h(Field,{label:"Conta como"},h(Select,{value:novoCod.conta,onChange:e=>setNovoCod(n=>({...n,conta:e.target.value}))}, CONTA_OPCOES.map(([v,t])=>h("option",{key:v,value:v},t)))),
+        h(Button,{onClick:()=>erroDe(async()=>{ if(!novoCod.codigo) return; await api(`/api/legenda/${encodeURIComponent(novoCod.codigo)}`,token,{method:"PUT",body:JSON.stringify(novoCod)}); setNovoCod({codigo:"",descricao:"",cor_fundo:"#FFFFFF",cor_texto:"#000000",conta:"ausencia"}); recLeg(); })},"+ Adicionar"))),
+    secao("Feriados",
+      h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:6,marginBottom:12}}, feriados.map(f=>h("div",{key:f.dia,style:{fontSize:12,display:"flex",justifyContent:"space-between",borderBottom:`1px solid ${line}`,padding:"4px 0"}},
+        h("span",null,h("strong",null,fmtBRc(f.dia))," ",f.descricao),
+        h("button",{className:"btn",style:{color:danger},onClick:()=>{ if(window.confirm(`Remover o feriado ${fmtBRc(f.dia)}?`)) erroDe(async()=>{ await api(`/api/feriados/${f.dia}`,token,{method:"DELETE"}); recFer(); }); }},"✕")))),
+      feriados.length===0 && h("p",{style:{fontSize:12,color:faint}},"Nenhum feriado cadastrado. Dias de feriado viram FF para quem está de folga e para o administrativo."),
+      h("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}}, h(Input,{type:"date",value:novoFer.dia,style:{width:170,border:`1px solid ${line}`,borderRadius:6,padding:"6px 10px"},onChange:e=>setNovoFer(n=>({...n,dia:e.target.value}))}),
+        h(Input,{value:novoFer.descricao,placeholder:"Descrição",style:{flex:1,minWidth:180,border:`1px solid ${line}`,borderRadius:6,padding:"6px 10px"},onChange:e=>setNovoFer(n=>({...n,descricao:e.target.value}))}),
+        h(Button,{onClick:()=>erroDe(async()=>{ await api("/api/feriados",token,{method:"POST",body:JSON.stringify(novoFer)}); setNovoFer({dia:"",descricao:""}); recFer(); })},"+ Adicionar")))
+  );
+}
+const CONTA_OPCOES=[["plantao","Plantão trabalhado"],["folga","Folga"],["ausencia","Ausência"],["ferias","Férias"],["outro","Outro"]];
+function LinhaLegenda({l,token,onMudou,onErro}){
+  const [v,setV]=useState(l);
+  async function salvar(p){ const n={...v,...p}; setV(n); try{ await api(`/api/legenda/${encodeURIComponent(l.codigo)}`,token,{method:"PUT",body:JSON.stringify(n)}); onMudou(); }catch(e){ onErro(e.message); } }
+  async function remover(){ if(!window.confirm(`Remover o código ${l.codigo}?`)) return; try{ await api(`/api/legenda/${encodeURIComponent(l.codigo)}`,token,{method:"DELETE"}); onMudou(); }catch(e){ onErro(e.message); } }
+  const td={padding:"6px 8px"};
+  return h("tr",{style:{borderTop:`1px solid ${line}`}},
+    h("td",td,h("span",{style:{fontFamily:"monospace",fontWeight:700,padding:"2px 8px",borderRadius:4,background:v.cor_fundo,color:v.cor_texto,border:`1px solid ${line}`}},l.codigo)),
+    h("td",td,h("input",{defaultValue:v.descricao,onBlur:e=>e.target.value!==v.descricao&&salvar({descricao:e.target.value}),style:{width:"100%",border:`1px solid ${line}`,borderRadius:4,padding:"4px 6px",fontSize:12}})),
+    h("td",td,h("input",{type:"color",value:v.cor_fundo,onChange:e=>salvar({cor_fundo:e.target.value})})),
+    h("td",td,h("input",{type:"color",value:v.cor_texto,onChange:e=>salvar({cor_texto:e.target.value})})),
+    h("td",td, l.fixo ? h("span",{style:{fontSize:12,color:faint}},(CONTA_OPCOES.find(c=>c[0]===l.conta)||[,""])[1]) :
+      h("select",{value:v.conta,onChange:e=>salvar({conta:e.target.value}),style:{fontSize:12,border:`1px solid ${line}`,borderRadius:4,padding:"4px"}}, CONTA_OPCOES.map(([c,t])=>h("option",{key:c,value:c},t)))),
+    h("td",{style:{...td,textAlign:"right"}}, l.fixo ? h("span",{style:{color:faint},title:"Código da própria escala"},"🔒") : h("button",{className:"btn",style:{color:danger},onClick:remover},"🗑")));
 }
 
 ReactDOM.createRoot(document.getElementById("root")).render(h(App));

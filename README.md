@@ -54,3 +54,13 @@ mas o cadastro não é apagado — preserva o histórico de escalas já geradas 
 - Novas tabelas: `legenda` (códigos e cores), `feriados` (folga em feriado vira FF), `ocorrencias`
   (AT, FI, AB, FE… por período; a última lançada vence), `unidade_setores`.
 - `GET /api/painel?inicio=YYYY-MM-21` → presença, cobertura diária, alertas e 16º plantão.
+
+## Controle de Escala — UPA Jurunas (`/jurunas`)
+
+Sistema da especificação "Controle de Escala" (UPA 24h Jurunas · ASELC), em arquivo único:
+
+- Endereço: `https://<servidor>/jurunas`. Login com os mesmos usuários do gerador. Gravam dados os gestores da unidade JURUNAS e os administradores; os demais só consultam.
+- Dados guardados na tabela `cde_docs` (coleções `config`, `colaboradores`, `ocorrencias`, `trocas`) pelas rotas `/api/cde/*` (`src/cde.js`). Toda a regra de escala roda no navegador.
+- Fonte: `jurunas/template.html` + `jurunas/0*.js` + logos em `assets/`. Depois de mudar qualquer um, gere a página com `node jurunas/build.js` (escreve `public/jurunas.html`, que vai no commit).
+- O mesmo arquivo aberto direto do computador (sem servidor) funciona em "modo arquivo local", com os dados no navegador. Em Configurações → Cópia dos dados dá para baixar/restaurar uma cópia `.json` ou baixar o arquivo do sistema já com os dados dentro.
+- A tela antiga (Terra Firme) continua em `/`, sem mudança.

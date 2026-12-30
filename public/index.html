@@ -29,16 +29,16 @@ const teal="#0E4F52", tealDeep="#08363A", amber="#D98B2B", indigo="#3E4C8C", ver
 const sunday="#C85A4E", saturday="#D9A441", danger="#B0453D";
 
 const REGIMES = {
-  doze36Diurno:{label:"12x36 Diurno",codigo:"PD",cor:amber},
-  doze36Noturno:{label:"12x36 Noturno",codigo:"PN",cor:indigo},
-  doze48Diurno:{label:"12x48 Diurno",codigo:"PD48",cor:amber},
-  doze48Noturno:{label:"12x48 Noturno",codigo:"PN48",cor:indigo},
-  administrativo:{label:"Administrativo (40h)",codigo:"EXP",cor:verde},
-  parcial4h:{label:"Parcial (4h/dia)",codigo:"EXP4",cor:rosa},
+  doze36Diurno:{label:"12x36 Diurno",cor:amber},
+  doze36Noturno:{label:"12x36 Noturno",cor:indigo},
+  doze48Diurno:{label:"12x48 Diurno",cor:amber},
+  doze48Noturno:{label:"12x48 Noturno",cor:indigo},
+  administrativo:{label:"Administrativo (40h)",cor:verde},
+  parcial4h:{label:"Parcial (4h/dia)",cor:rosa},
 };
 const REGIME_ORDEM = ["doze36Diurno","doze36Noturno","doze48Diurno","doze48Noturno","administrativo","parcial4h"];
 // só as cores: as siglas e os nomes vêm da legenda do servidor, a mesma do PDF
-const COR_CODIGO = {PD:amber,PD48:amber,PN:indigo,PN48:indigo,EXP:verde,EXP4:rosa,FE:"#8B5CF6",FF:"#B45309"};
+const COR_CODIGO = {PD:amber,PN:indigo,FE:"#8B5CF6",FF:"#B45309"};
 const corDoCodigo = c => COR_CODIGO[c]||faint;
 const precisaParidade = r => r==="doze36Diurno"||r==="doze36Noturno";
 const precisaCiclo = r => r==="doze48Diurno"||r==="doze48Noturno";

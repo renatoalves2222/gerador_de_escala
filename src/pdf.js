@@ -202,8 +202,7 @@ function gerarPdfEscala({ escala, dias, linhas }, res) {
   y += 10;
   doc.font("Helvetica-Bold").fontSize(7).text("Legenda:", x0, y);
   y += 10;
-  const itens = LEGENDA.map(([codigo, nome]) => `${codigo} = ${nome}`);
-  const legendaTexto = [...itens.slice(0, 3), itens.slice(3).join("   ")];
+  const legendaTexto = LEGENDA.map(([codigo, nome]) => `${codigo} = ${nome}`);
   doc.font("Helvetica").fontSize(6.5);
   legendaTexto.forEach((linha) => { doc.text(linha, x0, y); y += 8; });
 

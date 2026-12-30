@@ -377,6 +377,26 @@ function periodosSobrepoem(aIni, aFim, bIni, bFim) {
   return !(aFim < bIni || bFim < aIni);
 }
 
+// ciclo padrão da unidade: sempre do dia 21 ao dia 20 do mês seguinte (varia 28-31 dias conforme o mês)
+function fimDoCiclo(inicio) {
+  const [anoIni, mesIni] = inicio.split("-").map(Number);
+  const fim = new Date(anoIni, mesIni, 20); // mesIni já é o mês seguinte (0-indexed = mês atual)
+  return `${fim.getFullYear()}-${String(fim.getMonth() + 1).padStart(2, "0")}-${String(fim.getDate()).padStart(2, "0")}`;
+}
+
+// quem já está em alguma escala do período (não entra em outra): a tela Nova Escala avisa antes de gerar
+app.get("/api/escalas/ocupados", autenticar, ah(async (req, res) => {
+  const { inicio } = req.query;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(inicio || "")) return res.status(400).json({ erro: "Informe o início (YYYY-MM-DD)." });
+  const { rows } = await pool.query(
+    `SELECT DISTINCT ON (a.colaborador_id) a.colaborador_id, e.responsavel, e.setor
+       FROM alocacoes a JOIN escalas e ON e.id = a.escala_id
+      WHERE e.inicio <= $2 AND e.fim >= $1 ORDER BY a.colaborador_id, e.criado_em`,
+    [inicio, fimDoCiclo(inicio)]
+  );
+  res.json(rows);
+}));
+
 app.post("/api/escalas", autenticar, ah(async (req, res) => {
   const { setor, setores, inicio, responsavel, excluidos } = req.body || {};
   // aceita vários setores (escala única juntando todos) ou o campo antigo "setor"
@@ -385,12 +405,7 @@ app.post("/api/escalas", autenticar, ah(async (req, res) => {
   if (listaSetores.length === 0 || !inicio || !responsavel) return res.status(400).json({ erro: "Setor(es), início e responsável são obrigatórios." });
   const semPermissao = listaSetores.filter((s) => !podeEditarSetor(req.gestor, s));
   if (semPermissao.length) return res.status(403).json({ erro: `Você não é responsável por: ${semPermissao.join(", ")}.` });
-  const setorU = listaSetores.join(" / "); // rótulo usado na tela e no PDF
-
-  // ciclo padrão da unidade: sempre do dia 21 ao dia 20 do mês seguinte (varia 28-31 dias conforme o mês)
-  const [anoIni, mesIni] = inicio.split("-").map(Number);
-  const fim = new Date(anoIni, mesIni, 20); // mesIni já é o mês seguinte (0-indexed = mês atual)
-  const fimISO = `${fim.getFullYear()}-${String(fim.getMonth() + 1).padStart(2, "0")}-${String(fim.getDate()).padStart(2, "0")}`;
+  const fimISO = fimDoCiclo(inicio);
 
   const { rows: doSetor } = await pool.query("SELECT * FROM colaboradores WHERE setor = ANY($1) AND situacao = 'A'", [listaSetores]);
   const excluidosSet = new Set(excluidos || []);
@@ -411,12 +426,16 @@ app.post("/api/escalas", autenticar, ah(async (req, res) => {
     return res.status(400).json({ erro: "Nenhum colaborador disponível e configurado para entrar nesta escala.", pendentesConfiguracao });
   }
 
+  // só entram na escala os setores que têm alguém nela: o botão do setor sempre abre uma escala em que ele aparece
+  const setoresIncluidos = listaSetores.filter((s) => incluidos.some((c) => c.setor === s));
+  const setorU = setoresIncluidos.join(" / "); // rótulo usado na tela e no PDF
+
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const { rows: escRows } = await client.query(
       `INSERT INTO escalas (setor, setores, inicio, fim, responsavel, criado_por) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [setorU, listaSetores, inicio, fimISO, responsavel.toUpperCase(), req.gestor.id]
+      [setorU, setoresIncluidos, inicio, fimISO, responsavel.trim().toUpperCase(), req.gestor.id]
     );
     const escala = escRows[0];
     for (const c of incluidos) {
@@ -435,7 +454,7 @@ app.post("/api/escalas", autenticar, ah(async (req, res) => {
 app.get("/api/escalas", autenticar, ah(async (req, res) => {
   const { setor } = req.query;
   const { rows } = await pool.query(
-    setor ? "SELECT * FROM escalas WHERE $1 = ANY(setores) ORDER BY inicio DESC" : "SELECT * FROM escalas ORDER BY inicio DESC",
+    setor ? "SELECT * FROM escalas WHERE $1 = ANY(setores) ORDER BY inicio DESC, criado_em DESC" : "SELECT * FROM escalas ORDER BY inicio DESC, criado_em DESC",
     setor ? [setor.toUpperCase()] : []
   );
   res.json(rows);
@@ -505,7 +524,7 @@ app.get("/api/escalas/:id/pdf", autenticar, ah(async (req, res) => {
   const grade = await montarGrade(req.params.id);
   if (!grade) return res.status(404).json({ erro: "Escala não encontrada." });
   res.setHeader("Content-Type", "application/pdf");
-  const nomeArq = grade.escala.setor.replace(/[^A-Za-z0-9]+/g, "-");
+  const nomeArq = (setoresDaEscala(grade.escala).length > 1 ? grade.escala.responsavel : grade.escala.setor).replace(/[^A-Za-z0-9]+/g, "-");
   res.setHeader("Content-Disposition", `inline; filename="escala-${nomeArq}-${grade.escala.inicio}.pdf"`);
   gerarPdfEscala(grade, res);
 }));

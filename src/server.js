@@ -6,7 +6,7 @@ const jwt = require("jsonwebtoken");
 const multer = require("multer");
 const { pool, initSchema } = require("./db");
 const { parsePlanilha } = require("./importer");
-const { REGIMES, precisaConfiguracao, codigoDoDia, grupoNaEscala } = require("./regimes");
+const { CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, precisaConfiguracao, codigoDoDia, grupoNaEscala } = require("./regimes");
 const { gerarPdfEscala } = require("./pdf");
 
 const app = express();
@@ -46,7 +46,7 @@ async function autenticar(req, res, next) {
     return res.status(401).json({ erro: "Sessão inválida ou expirada." });
   }
   try {
-    const { rows } = await pool.query("SELECT id, nome, is_admin, setores FROM gestores WHERE id = $1 AND ativo", [dados.id]);
+    const { rows } = await pool.query("SELECT id, nome, is_admin, setores, pode_editar_dias FROM gestores WHERE id = $1 AND ativo", [dados.id]);
     if (!rows[0]) return res.status(401).json({ erro: "Seu acesso foi encerrado. Fale com o administrador." });
     req.gestor = rows[0];
     next();
@@ -61,6 +61,20 @@ function setoresDaEscala(escala) {
 function podeEditarEscala(gestor, escala) {
   return gestor.is_admin || setoresDaEscala(escala).every((s) => gestor.setores.includes(s));
 }
+// trocar o plantão de um dia à mão, depois da escala gerada: só com autorização
+function podeEditarDias(gestor) {
+  return gestor.is_admin || gestor.pode_editar_dias;
+}
+// dias do período trocados à mão por quem tem autorização: os demais gestores não mexem neles
+async function diasProtegidos(gestor, alocacaoId, de, ate) {
+  if (podeEditarDias(gestor)) return [];
+  const { rows } = await pool.query(
+    "SELECT dia FROM overrides WHERE alocacao_id = $1 AND dia BETWEEN $2 AND $3 AND codigo <> ALL($4) ORDER BY dia",
+    [alocacaoId, de, ate, CODIGOS_LIVRES]
+  );
+  return rows.map((r) => r.dia);
+}
+const erroDiasProtegidos = (dias) => `Dia mudado manualmente (${dias.map((d) => d.split("-").reverse().slice(0, 2).join("/")).join(", ")}). Só quem tem autorização para mudar dias pode alterar.`;
 function podeEditarSetor(gestor, setor) {
   return gestor.is_admin || gestor.setores.includes(setor);
 }
@@ -83,7 +97,7 @@ app.post("/api/auth/login", ah(async (req, res) => {
     return res.status(401).json({ erro: "Email ou senha incorretos." });
   }
   if (!gestor.ativo) return res.status(403).json({ erro: "Usuário bloqueado. Fale com o administrador." });
-  res.json({ token: assinar(gestor), gestor: { id: gestor.id, nome: gestor.nome, is_admin: gestor.is_admin, setores: gestor.setores } });
+  res.json({ token: assinar(gestor), gestor: { id: gestor.id, nome: gestor.nome, is_admin: gestor.is_admin, setores: gestor.setores, pode_editar_dias: gestor.pode_editar_dias } });
 }));
 
 app.get("/api/me", autenticar, (req, res) => res.json(req.gestor));
@@ -118,25 +132,28 @@ app.put("/api/alocacoes/:id/periodo", autenticar, ah(async (req, res) => {
   const ate = fim > aloc[0].fim ? aloc[0].fim : fim;
   if (ate < de) return res.status(400).json({ erro: "O período informado não cai dentro desta escala." });
 
+  const protegidos = await diasProtegidos(req.gestor, req.params.id, de, ate);
+  if (protegidos.length) return res.status(403).json({ erro: erroDiasProtegidos(protegidos) });
+
   if (!codigo) {
     await pool.query("DELETE FROM overrides WHERE alocacao_id = $1 AND dia BETWEEN $2 AND $3 AND codigo = 'FE'", [req.params.id, de, ate]);
   } else {
     await pool.query(
-      `INSERT INTO overrides (alocacao_id, dia, codigo)
-       SELECT $1, d::date, $4 FROM generate_series($2::date, $3::date, interval '1 day') AS d
-       ON CONFLICT (alocacao_id, dia) DO UPDATE SET codigo = EXCLUDED.codigo`,
-      [req.params.id, de, ate, codigo]
+      `INSERT INTO overrides (alocacao_id, dia, codigo, alterado_por, alterado_em)
+       SELECT $1, d::date, $4, $5, now() FROM generate_series($2::date, $3::date, interval '1 day') AS d
+       ON CONFLICT (alocacao_id, dia) DO UPDATE SET codigo = EXCLUDED.codigo, alterado_por = EXCLUDED.alterado_por, alterado_em = EXCLUDED.alterado_em`,
+      [req.params.id, de, ate, codigo, req.gestor.nome]
     );
   }
   res.json({ inicio: de, fim: ate });
 }));
 app.get("/api/gestores", autenticar, exigirAdmin, ah(async (req, res) => {
-  const { rows } = await pool.query("SELECT id, nome, email, is_admin, setores, ativo, criado_em FROM gestores ORDER BY nome");
+  const { rows } = await pool.query("SELECT id, nome, email, is_admin, setores, pode_editar_dias, ativo, criado_em FROM gestores ORDER BY nome");
   res.json(rows);
 }));
 
 app.post("/api/gestores", autenticar, exigirAdmin, ah(async (req, res) => {
-  const { senha, setores, is_admin } = req.body || {};
+  const { senha, setores, is_admin, pode_editar_dias } = req.body || {};
   const nome = String((req.body || {}).nome || "").trim();
   const email = limparEmail((req.body || {}).email);
   if (!nome || !email || !senha) return res.status(400).json({ erro: "Nome, email e senha são obrigatórios." });
@@ -145,9 +162,9 @@ app.post("/api/gestores", autenticar, exigirAdmin, ah(async (req, res) => {
   const senha_hash = await bcrypt.hash(String(senha), 10);
   try {
     const { rows } = await pool.query(
-      `INSERT INTO gestores (nome, email, senha_hash, is_admin, setores)
-       VALUES ($1,$2,$3,$4,$5) RETURNING id, nome, email, is_admin, setores, ativo`,
-      [nome.toUpperCase(), email, senha_hash, !!is_admin, limparSetores(setores)]
+      `INSERT INTO gestores (nome, email, senha_hash, is_admin, setores, pode_editar_dias)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, nome, email, is_admin, setores, pode_editar_dias, ativo`,
+      [nome.toUpperCase(), email, senha_hash, !!is_admin, limparSetores(setores), !!pode_editar_dias]
     );
     res.status(201).json(rows[0]);
   } catch (e) {
@@ -185,12 +202,13 @@ app.patch("/api/gestores/:id", autenticar, exigirAdmin, ah(async (req, res) => {
     if (proprio && !b.ativo) return res.status(400).json({ erro: "Você não pode bloquear o seu próprio usuário." });
     mudar("ativo", !!b.ativo);
   }
+  if (b.pode_editar_dias !== undefined) mudar("pode_editar_dias", !!b.pode_editar_dias);
   if (b.setores !== undefined) mudar("setores", limparSetores(b.setores));
   if (!sets.length) return res.status(400).json({ erro: "Nada para alterar." });
   valores.push(req.params.id);
   try {
     const { rows } = await pool.query(
-      `UPDATE gestores SET ${sets.join(", ")} WHERE id = $${valores.length} RETURNING id, nome, email, is_admin, setores, ativo`,
+      `UPDATE gestores SET ${sets.join(", ")} WHERE id = $${valores.length} RETURNING id, nome, email, is_admin, setores, pode_editar_dias, ativo`,
       valores
     );
     if (!rows[0]) return res.status(404).json({ erro: "Usuário não encontrado." });
@@ -446,7 +464,7 @@ async function montarGrade(escalaId) {
     [escala.id]
   );
   const overrideMap = {};
-  overrides.forEach((o) => { overrideMap[`${o.alocacao_id}|${o.dia}`] = o.codigo; });
+  overrides.forEach((o) => { overrideMap[`${o.alocacao_id}|${o.dia}`] = o; });
 
   const dias = [];
   const inicio = new Date(escala.inicio + "T00:00:00");
@@ -465,7 +483,12 @@ async function montarGrade(escalaId) {
       // par/ímpar relativo ao mês de início DESTA escala (inverte após mês de 31 dias)
       grupo: REGIMES[a.regime] && REGIMES[a.regime].tipo === "paridade" ? grupoNaEscala(a, escala.inicio) : a.grupo,
     },
-    dias: dias.map((dia) => codigoDoDia(a, dia, overrideMap[`${a.alocacao_id}|${dia}`])),
+    dias: dias.map((dia) => codigoDoDia(a, dia, (overrideMap[`${a.alocacao_id}|${dia}`] || {}).codigo)),
+    // só os dias mudados à mão: o que a escala calculava, quem mudou e quando
+    manuais: Object.fromEntries(dias.filter((dia) => overrideMap[`${a.alocacao_id}|${dia}`]).map((dia) => {
+      const o = overrideMap[`${a.alocacao_id}|${dia}`];
+      return [dia, { automatico: codigoDoDia(a, dia), por: o.alterado_por, em: o.alterado_em }];
+    })),
   }));
 
   return { escala, dias, linhas };
@@ -488,22 +511,29 @@ app.get("/api/escalas/:id/pdf", autenticar, ah(async (req, res) => {
 
 app.put("/api/alocacoes/:id/override", autenticar, ah(async (req, res) => {
   const { dia, codigo } = req.body || {};
-  if (!dia) return res.status(400).json({ erro: "Informe o dia (YYYY-MM-DD)." });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia || "")) return res.status(400).json({ erro: "Informe o dia (YYYY-MM-DD)." });
+  if (codigo && !CODIGOS_DIA.includes(codigo)) return res.status(400).json({ erro: "Código inválido." });
   const { rows: aloc } = await pool.query(
-    `SELECT a.id, e.setor, e.setores FROM alocacoes a JOIN escalas e ON e.id = a.escala_id WHERE a.id = $1`,
+    `SELECT a.id, e.setor, e.setores, e.inicio, e.fim FROM alocacoes a JOIN escalas e ON e.id = a.escala_id WHERE a.id = $1`,
     [req.params.id]
   );
   if (!aloc[0]) return res.status(404).json({ erro: "Alocação não encontrada." });
   if (!podeEditarEscala(req.gestor, aloc[0])) return res.status(403).json({ erro: "Você não é responsável por este setor." });
+  if (dia < aloc[0].inicio || dia > aloc[0].fim) return res.status(400).json({ erro: "Este dia não faz parte da escala." });
+  if (codigo && !CODIGOS_LIVRES.includes(codigo) && !podeEditarDias(req.gestor)) {
+    return res.status(403).json({ erro: "Você não tem autorização para mudar os dias da escala. Peça ao administrador." });
+  }
+  const protegidos = await diasProtegidos(req.gestor, req.params.id, dia, dia);
+  if (protegidos.length) return res.status(403).json({ erro: erroDiasProtegidos(protegidos) });
 
   if (!codigo) {
     await pool.query("DELETE FROM overrides WHERE alocacao_id = $1 AND dia = $2", [req.params.id, dia]);
     return res.status(204).end();
   }
   await pool.query(
-    `INSERT INTO overrides (alocacao_id, dia, codigo) VALUES ($1,$2,$3)
-     ON CONFLICT (alocacao_id, dia) DO UPDATE SET codigo = EXCLUDED.codigo`,
-    [req.params.id, dia, codigo]
+    `INSERT INTO overrides (alocacao_id, dia, codigo, alterado_por, alterado_em) VALUES ($1,$2,$3,$4,now())
+     ON CONFLICT (alocacao_id, dia) DO UPDATE SET codigo = EXCLUDED.codigo, alterado_por = EXCLUDED.alterado_por, alterado_em = EXCLUDED.alterado_em`,
+    [req.params.id, dia, codigo, req.gestor.nome]
   );
   res.status(204).end();
 }));

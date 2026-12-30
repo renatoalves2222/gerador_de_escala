@@ -67,6 +67,11 @@ async function initSchema() {
   await pool.query(SCHEMA);
   // usuário bloqueado (ativo = false) não entra mais, mas o cadastro e o histórico ficam.
   await pool.query("ALTER TABLE gestores ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true");
+  // autorização para trocar à mão qualquer dia de uma escala já gerada (administrador sempre pode)
+  await pool.query("ALTER TABLE gestores ADD COLUMN IF NOT EXISTS pode_editar_dias boolean NOT NULL DEFAULT false");
+  // quem mudou o dia e quando (vazio nas marcações antigas)
+  await pool.query("ALTER TABLE overrides ADD COLUMN IF NOT EXISTS alterado_por text");
+  await pool.query("ALTER TABLE overrides ADD COLUMN IF NOT EXISTS alterado_em timestamptz");
   // 12x36: grupo_ref = dia 21 da escala em que o "par/ímpar" foi definido.
   await pool.query("ALTER TABLE colaboradores ADD COLUMN IF NOT EXISTS grupo_ref date");
   // COREN dos colaboradores assistenciais (enfermeiros/técnicos) — aparece no PDF da escala.

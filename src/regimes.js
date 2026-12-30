@@ -111,4 +111,9 @@ function codigoDoDia(colaborador, dataISO, override) {
   return "F";
 }
 
-module.exports = { REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };
+// Marcações que todo gestor faz nos seus setores. Os demais códigos trocam o plantão
+// em si e exigem a autorização gestores.pode_editar_dias.
+const CODIGOS_LIVRES = ["FE", "FF"];
+const CODIGOS_DIA = [...Object.values(REGIMES).map((r) => r.codigo), "F", ...CODIGOS_LIVRES];
+
+module.exports = { CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };

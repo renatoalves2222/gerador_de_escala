@@ -42,7 +42,9 @@ O banco Postgres já está provisionado no Railway, no projeto **escala-upa-dagu
   por `Chapa`, então reenviar o arquivo atualiza quem já existe sem duplicar
 - `POST /api/escalas` `{setor, inicio, responsavel, excluidos:[]}` → gera a escala do ciclo
 - `GET  /api/escalas/:id/grade` → grade pronta (dias × colaboradores × código)
-- `PUT  /api/alocacoes/:id/override` `{dia, codigo}` → marca FE/FF num dia específico
+- `PUT  /api/alocacoes/:id/override` `{dia, codigo}` → muda um dia da escala gerada (`codigo: null` volta ao
+  automático). FE/FF: qualquer gestor do setor. Demais códigos (PD, PN, F…): administrador ou usuário com
+  `pode_editar_dias`, marcado em **Usuários**. Guarda quem mudou e quando
 
 ## Observação sobre a coluna "Situação"
 `A` = ativo (entra na escala). Qualquer outro valor (ex: `P` = prorrogado/afastado) é

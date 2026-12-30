@@ -129,6 +129,7 @@ function Painel({token,gestor,onLogout}){
   const [colaboradores,setColaboradores]=useState([]);
   const [carregando,setCarregando]=useState(true);
   const [erroGlobal,setErroGlobal]=useState(null);
+  const [trocandoSenha,setTrocandoSenha]=useState(false);
 
   async function recarregarColaboradores(){
     try { setColaboradores(await api("/api/colaboradores",token)); }
@@ -149,24 +150,26 @@ function Painel({token,gestor,onLogout}){
           h("div",{style:{display:"flex",gap:8,alignItems:"center",fontSize:14,padding:"6px 12px",borderRadius:6,border:`1px solid ${line}`,background:panel}},
             h("span",{style:{color:muted}},gestor.nome),
             gestor.is_admin && h("span",{style:{fontSize:10,padding:"2px 6px",borderRadius:10,background:teal+"1A",color:teal}},"ADMIN"),
+            h("button",{className:"btn",onClick:()=>setTrocandoSenha(v=>!v),style:{color:teal,fontSize:12,background:"transparent"}},"Trocar senha"),
             h("button",{className:"btn",onClick:onLogout,title:"Sair",style:{color:faint}},"⏻")
           ),
           h("nav",{style:{display:"flex",gap:4,borderRadius:6,padding:4,background:"#EDEFEE"}},
             h(TabButton,{label:"Colaboradores",active:aba==="colaboradores",onClick:()=>setAba("colaboradores")}),
             h(TabButton,{label:"Nova Escala",active:aba==="nova",onClick:()=>setAba("nova")}),
             h(TabButton,{label:"Escalas",active:aba==="escala",onClick:()=>setAba("escala")}),
-            gestor.is_admin && h(TabButton,{label:"Gestores",active:aba==="gestores",onClick:()=>setAba("gestores")})
+            gestor.is_admin && h(TabButton,{label:"Usuários",active:aba==="gestores",onClick:()=>setAba("gestores")})
           )
         )
       ),
       h("p",{style:{fontSize:12,marginTop:12,color:faint}}, gestor.is_admin ? "Acesso de administrador — todos os setores" : `Você vê todos os setores, mas só pode alterar: ${gestor.setores.join(", ")||"nenhum"}`),
       erroGlobal && h("p",{style:{fontSize:12,marginTop:8,color:danger}},erroGlobal),
+      trocandoSenha && h(MinhaSenha,{token,onFechar:()=>setTrocandoSenha(false)}),
       h("div",{style:{marginTop:24}},
         carregando ? h(Carregando) :
         aba==="colaboradores" ? h(Colaboradores,{token,gestor,colaboradores,recarregar:recarregarColaboradores,podeEditar}) :
         aba==="nova" ? h(NovaEscala,{token,gestor,colaboradores,podeEditar,onGerada:()=>setAba("escala")}) :
         aba==="escala" ? h(VisaoEscala,{token,gestor,podeEditar}) :
-        aba==="gestores" && gestor.is_admin ? h(Gestores,{token,colaboradores}) : null
+        aba==="gestores" && gestor.is_admin ? h(Usuarios,{token,gestor,colaboradores}) : null
       )
     )
   );
@@ -667,67 +670,132 @@ function Legenda(){
   );
 }
 
-// =================================================================== Gestores
-function Gestores({token,colaboradores}){
-  const [gestores,setGestores]=useState([]);
-  const [carregando,setCarregando]=useState(true);
-  const [form,setForm]=useState({nome:"",email:"",senha:"",is_admin:false,setores:[]});
-  const [erro,setErro]=useState(null);
-  const setoresExistentes=[...new Set(colaboradores.map(c=>c.setor))];
-
-  async function recarregar(){ setGestores(await api("/api/gestores",token)); }
-  useEffect(()=>{ recarregar().finally(()=>setCarregando(false)); },[]);
-
-  function toggleSetorForm(s){ setForm(f=>({...f,setores:f.setores.includes(s)?f.setores.filter(x=>x!==s):[...f.setores,s]})); }
-  async function cadastrar(){
+// ================================================================ Minha senha
+function MinhaSenha({token,onFechar}){
+  const [f,setF]=useState({atual:"",nova:"",repetir:""});
+  const [erro,setErro]=useState(null); const [ok,setOk]=useState(false);
+  const campo=(k,label,auto)=>h(Field,{label}, h(Input,{type:"password",autoComplete:auto,"aria-label":label,value:f[k],onChange:e=>setF(x=>({...x,[k]:e.target.value}))}));
+  async function salvar(){
     setErro(null);
-    if(!form.nome.trim()||!form.email.trim()||!form.senha.trim()) return;
-    try{ await api("/api/gestores",token,{method:"POST",body:JSON.stringify(form)}); setForm({nome:"",email:"",senha:"",is_admin:false,setores:[]}); recarregar(); }
+    if(f.nova!==f.repetir) return setErro("As duas senhas novas não são iguais.");
+    try{ await api("/api/me/senha",token,{method:"POST",body:JSON.stringify({atual:f.atual,nova:f.nova})}); setOk(true); }
     catch(e){ setErro(e.message); }
   }
-  async function toggleSetorGestor(g,s){
-    const setores = g.setores.includes(s)?g.setores.filter(x=>x!==s):[...g.setores,s];
-    await api(`/api/gestores/${g.id}/setores`,token,{method:"PATCH",body:JSON.stringify({setores})});
-    recarregar();
+  return h("div",{style:{background:panel,border:`1px solid ${line}`,borderRadius:8,padding:20,marginTop:16,maxWidth:340}},
+    h("h2",{style:{fontSize:14,fontWeight:600,margin:"0 0 12px"}},"Trocar minha senha"),
+    ok ? h("p",{style:{fontSize:14,color:verde}},"Senha trocada. Use a nova no próximo acesso.") :
+      h("div",{style:{display:"flex",flexDirection:"column",gap:12}}, campo("atual","Senha atual","current-password"), campo("nova","Nova senha (mínimo 6 caracteres)","new-password"), campo("repetir","Repita a nova senha","new-password")),
+    erro && h("p",{style:{fontSize:12,color:danger}},erro),
+    h("div",{style:{display:"flex",gap:8,marginTop:12}}, !ok && h(Button,{primary:true,onClick:salvar},"Salvar senha"), h(Button,{onClick:onFechar},ok?"Fechar":"Cancelar"))
+  );
+}
+
+// =================================================================== Usuários
+const USUARIO_VAZIO={id:null,nome:"",email:"",senha:"",is_admin:false,setores:[]};
+function Usuarios({token,gestor,colaboradores}){
+  const [usuarios,setUsuarios]=useState([]);
+  const [carregando,setCarregando]=useState(true);
+  const [form,setForm]=useState(USUARIO_VAZIO);
+  const [verSenha,setVerSenha]=useState(false);
+  const [busca,setBusca]=useState("");
+  const [erro,setErro]=useState(null);
+  const [aviso,setAviso]=useState(null);
+  const [salvando,setSalvando]=useState(false);
+  const topo=useRef(null);
+  const editando=!!form.id;
+  const setoresExistentes=[...new Set([...colaboradores.map(c=>c.setor),...usuarios.flatMap(u=>u.setores)])].sort();
+
+  async function recarregar(){ setUsuarios(await api("/api/gestores",token)); }
+  useEffect(()=>{ recarregar().catch(e=>setErro(e.message)).finally(()=>setCarregando(false)); },[]);
+
+  const mudar=(k,v)=>setForm(f=>({...f,[k]:v}));
+  const alternar=(lista,s)=>lista.includes(s)?lista.filter(x=>x!==s):[...lista,s];
+  function abrir(u){ setErro(null); setAviso(null); setVerSenha(false); setForm(u?{id:u.id,nome:u.nome,email:u.email,senha:"",is_admin:u.is_admin,setores:u.setores}:USUARIO_VAZIO); if(u&&topo.current) topo.current.scrollIntoView({behavior:"smooth",block:"nearest"}); }
+  async function salvar(){
+    setErro(null); setAviso(null);
+    if(!form.nome.trim()||!form.email.trim()) return setErro("Preencha o nome e o e-mail.");
+    if(!editando&&!form.senha) return setErro("Defina uma senha provisória.");
+    if(form.senha&&form.senha.length<6) return setErro("A senha precisa ter pelo menos 6 caracteres.");
+    if(!form.is_admin&&form.setores.length===0) return setErro("Escolha pelo menos um setor, ou marque Administrador.");
+    setSalvando(true);
+    try{
+      const {id,...dados}=form;
+      const u=await api(editando?`/api/gestores/${id}`:"/api/gestores",token,{method:editando?"PATCH":"POST",body:JSON.stringify(dados)});
+      setForm(USUARIO_VAZIO); setVerSenha(false);
+      setAviso(editando?`${u.nome}: alterações salvas.`:`${u.nome} cadastrado(a). O acesso é pelo e-mail ${u.email} e a senha provisória.`);
+      await recarregar();
+    }catch(e){ setErro(e.message); }
+    finally{ setSalvando(false); }
+  }
+  async function alterar(u,dados,msg){
+    setErro(null); setAviso(null);
+    try{ await api(`/api/gestores/${u.id}`,token,{method:"PATCH",body:JSON.stringify(dados)}); if(msg) setAviso(msg); await recarregar(); }
+    catch(e){ setErro(e.message); }
+  }
+  function bloquear(u){
+    if(u.ativo&&!window.confirm(`Bloquear ${u.nome}? A pessoa não consegue mais entrar. Você pode desbloquear depois.`)) return;
+    alterar(u,{ativo:!u.ativo},`${u.nome}: ${u.ativo?"acesso bloqueado":"acesso liberado"}.`);
   }
 
   if(carregando) return h(Carregando);
+  const q=busca.trim().toLowerCase();
+  const lista=usuarios.filter(u=>!q||`${u.nome} ${u.email}`.toLowerCase().includes(q));
+  const selo=(texto,cor)=>h("span",{style:{marginLeft:6,fontSize:10,padding:"2px 6px",borderRadius:10,background:cor+"1A",color:cor}},texto);
+  const pequeno={padding:"4px 10px",fontSize:12};
+  const th={textAlign:"left",padding:"8px 16px",color:muted};
+  const estreito=window.innerWidth<=640; // no celular os botões ficam embaixo do nome
+  const acoes=u=>h("div",{style:{display:"flex",gap:6}},
+    h(Button,{onClick:()=>abrir(u),style:pequeno},"Editar"),
+    u.id!==gestor.id && h(Button,{onClick:()=>bloquear(u),style:{...pequeno,color:u.ativo?danger:verde}},u.ativo?"Bloquear":"Desbloquear")
+  );
 
-  return h("div",{style:{display:"grid",gridTemplateColumns:window.innerWidth>1024?"300px 1fr":"1fr",gap:24}},
-    h("div",{style:{background:panel,border:`1px solid ${line}`,borderRadius:8,padding:20,height:"fit-content"}},
-      h("h2",{style:{fontSize:14,fontWeight:600,marginBottom:12}},"Novo gestor"),
+  return h("div",{ref:topo,style:{display:"grid",gridTemplateColumns:window.innerWidth>1024?"300px minmax(0,1fr)":"minmax(0,1fr)",gap:24}},
+    h("div",{style:{background:panel,border:`1px solid ${editando?teal:line}`,borderRadius:8,padding:20,height:"fit-content"}},
+      h("h2",{style:{fontSize:14,fontWeight:600,margin:"0 0 12px"}},editando?"Editar usuário":"Novo usuário"),
       h("div",{style:{display:"flex",flexDirection:"column",gap:12}},
-        h(Field,{label:"Nome"}, h(Input,{value:form.nome,onChange:e=>setForm(f=>({...f,nome:e.target.value}))})),
-        h(Field,{label:"Email"}, h(Input,{value:form.email,onChange:e=>setForm(f=>({...f,email:e.target.value}))})),
-        h(Field,{label:"Senha temporária"}, h(Input,{type:"password",value:form.senha,onChange:e=>setForm(f=>({...f,senha:e.target.value}))})),
-        h("label",{style:{display:"flex",alignItems:"center",gap:8,fontSize:14}}, h("input",{type:"checkbox",checked:form.is_admin,onChange:e=>setForm(f=>({...f,is_admin:e.target.checked}))}), "Administrador (acesso total)"),
-        !form.is_admin && h(Field,{label:"Setores sob responsabilidade"},
+        h(Field,{label:"Nome completo"}, h(Input,{"aria-label":"Nome completo",value:form.nome,onChange:e=>mudar("nome",e.target.value)})),
+        h(Field,{label:"E-mail (usado para entrar)"}, h(Input,{"aria-label":"E-mail",type:"email",autoComplete:"off",value:form.email,onChange:e=>mudar("email",e.target.value)})),
+        h(Field,{label:editando?"Nova senha (em branco mantém a atual)":"Senha provisória (mínimo 6 caracteres)"},
+          h(Input,{"aria-label":"Senha",type:verSenha?"text":"password",autoComplete:"new-password",value:form.senha,onChange:e=>mudar("senha",e.target.value)}),
+          h("label",{style:{display:"flex",alignItems:"center",gap:6,fontSize:12,color:muted,marginTop:6}}, h("input",{type:"checkbox",checked:verSenha,onChange:e=>setVerSenha(e.target.checked)}), "Mostrar senha")
+        ),
+        h("label",{style:{display:"flex",alignItems:"center",gap:8,fontSize:14}}, h("input",{type:"checkbox",checked:form.is_admin,disabled:form.id===gestor.id,onChange:e=>mudar("is_admin",e.target.checked)}), "Administrador (acesso total)"),
+        !form.is_admin && h(Field,{label:"Setores que pode alterar"},
           h("div",{style:{display:"flex",flexDirection:"column",gap:6,marginTop:4}},
-            setoresExistentes.map(s=>h("label",{key:s,style:{display:"flex",alignItems:"center",gap:8,fontSize:14}}, h("input",{type:"checkbox",checked:form.setores.includes(s),onChange:()=>toggleSetorForm(s)}), s))
+            setoresExistentes.length===0 && h("span",{style:{fontSize:12,color:faint}},"Nenhum setor ainda. Cadastre colaboradores primeiro."),
+            setoresExistentes.map(s=>h("label",{key:s,style:{display:"flex",alignItems:"center",gap:8,fontSize:14}}, h("input",{type:"checkbox",checked:form.setores.includes(s),onChange:()=>setForm(f=>({...f,setores:alternar(f.setores,s)}))}), s))
           )
         ),
-        erro && h("p",{style:{fontSize:12,color:danger}},erro),
-        h(Button,{primary:true,onClick:cadastrar},"+ Cadastrar gestor")
+        erro && h("p",{role:"alert",style:{fontSize:12,color:danger,margin:0}},erro),
+        aviso && h("p",{role:"status",style:{fontSize:12,color:verde,margin:0}},aviso),
+        h(Button,{primary:true,onClick:salvar,disabled:salvando},editando?"Salvar alterações":"+ Cadastrar usuário"),
+        editando && h(Button,{onClick:()=>abrir(null)},"Cancelar")
       )
     ),
-    h("div",{style:{background:panel,border:`1px solid ${line}`,borderRadius:8,overflow:"hidden"}},
+    h("div",{style:{background:panel,border:`1px solid ${line}`,borderRadius:8,overflowX:"auto",height:"fit-content"}},
+      h("div",{style:{padding:"12px 16px",display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}},
+        h("div",{style:{flex:"1 1 200px"}}, h(Input,{"aria-label":"Buscar",placeholder:"Buscar por nome ou e-mail",value:busca,onChange:e=>setBusca(e.target.value)})),
+        h("span",{style:{fontSize:12,color:faint}},`${lista.length} usuário${lista.length===1?"":"s"}`)
+      ),
       h("table",{style:{width:"100%",fontSize:14}},
-        h("thead",null, h("tr",{style:{background:"#F1F4F3"}}, h("th",{style:{textAlign:"left",padding:"8px 16px",color:muted}},"Gestor"), h("th",{style:{textAlign:"left",padding:"8px 16px",color:muted}},"Setores editáveis"))),
+        h("thead",null, h("tr",{style:{background:"#F1F4F3"}}, h("th",{style:th},"Usuário"), h("th",{style:th},"Setores que pode alterar"), !estreito && h("th",{style:th},"Ações"))),
         h("tbody",null,
-          gestores.map(g=>h("tr",{key:g.id,style:{borderTop:`1px solid ${line}`}},
-            h("td",{style:{padding:"10px 16px"}},
-              h("div",{style:{fontWeight:500}}, g.nome, g.is_admin && h("span",{style:{marginLeft:6,fontSize:10,padding:"2px 6px",borderRadius:10,background:teal+"1A",color:teal}},"ADMIN")),
-              h("div",{style:{fontSize:12,color:faint}},g.email)
+          lista.map(u=>h("tr",{key:u.id,style:{borderTop:`1px solid ${line}`,background:u.id===form.id?teal+"0D":"transparent"}},
+            h("td",{style:{padding:"10px 16px",opacity:u.ativo?1:.75}},
+              h("div",{style:{fontWeight:500}}, u.nome, u.is_admin && selo("ADMIN",teal), !u.ativo && selo("BLOQUEADO",danger)),
+              h("div",{style:{fontSize:12,color:faint}},u.email),
+              estreito && h("div",{style:{marginTop:8}}, acoes(u))
             ),
             h("td",{style:{padding:"10px 16px"}},
-              g.is_admin ? h("span",{style:{fontSize:12,color:faint}},"todos") :
+              u.is_admin ? h("span",{style:{fontSize:12,color:faint}},"todos") :
               h("div",{style:{display:"flex",flexWrap:"wrap",gap:6}},
                 setoresExistentes.map(s=>{
-                  const ativo=g.setores.includes(s);
-                  return h("button",{key:s,className:"btn",onClick:()=>toggleSetorGestor(g,s),style:{fontSize:12,padding:"4px 8px",borderRadius:20,border:`1px solid ${ativo?teal:line}`,background:ativo?teal:"transparent",color:ativo?"#fff":muted}},s);
+                  const ativo=u.setores.includes(s);
+                  return h("button",{key:s,className:"btn","aria-pressed":ativo,onClick:()=>alterar(u,{setores:alternar(u.setores,s)}),style:{fontSize:12,padding:"4px 8px",borderRadius:20,border:`1px solid ${ativo?teal:line}`,background:ativo?teal:"transparent",color:ativo?"#fff":muted}},s);
                 })
               )
-            )
+            ),
+            !estreito && h("td",{style:{padding:"10px 16px"}}, acoes(u))
           ))
         )
       )

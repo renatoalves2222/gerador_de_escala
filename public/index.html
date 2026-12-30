@@ -212,6 +212,8 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
     if(v===null) return;
     try{ await api(`/api/colaboradores/${c.id}`,token,{method:"PATCH",body:JSON.stringify({coren:v})}); recarregar(); }catch(e){ setErro(e.message); }
   }
+  const [editando,setEditando]=useState(null);
+  const [aviso,setAviso]=useState(null);
   const [importMsg,setImportMsg]=useState(null);
   const [importando,setImportando]=useState(false);
   const fileRef=useRef(null);
@@ -247,7 +249,10 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
     finally{ setImportando(false); e.target.value=""; }
   }
 
-  return h("div",{style:{display:"grid",gridTemplateColumns:window.innerWidth>1024?"320px 1fr":"1fr",gap:24}},
+  return h("div",{style:{display:"grid",gridTemplateColumns:window.innerWidth>1024?"320px minmax(0,1fr)":"minmax(0,1fr)",gap:24}},
+    editando && h(EditarColaborador,{key:editando.id,token,colaborador:editando,setores:setoresLista,cargos:[...new Set(colaboradores.map(c=>c.cargo))].sort(),
+      onFechar:()=>setEditando(null),
+      onSalvo:async nome=>{ setEditando(null); setAviso(`${nome}: alterações salvas.`); await recarregar(); }}),
     h("div",{style:{display:"flex",flexDirection:"column",gap:16}},
       h("div",{style:{background:panel,border:`1px solid ${line}`,borderRadius:8,padding:20}},
         h("h2",{style:{fontSize:14,fontWeight:600,marginBottom:4}},"Cadastrar colaborador"),
@@ -289,14 +294,15 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
           h("span",null,`Mostrando ${filtrados.length} de ${colaboradores.length}`),
           filtrosAtivos && h("button",{className:"btn",onClick:()=>setFiltros(FILTROS_VAZIOS),style:{fontSize:13,color:teal,textDecoration:"underline"}},"Limpar filtros")
         )
-      )
+      ),
+      aviso && h("p",{role:"status",style:{fontSize:13,color:verde,margin:"10px 0 0"}},aviso)
     ),
     h("div",{style:{background:panel,border:`1px solid ${line}`,borderRadius:8,overflow:"hidden",minWidth:0}},
       h("div",{style:{overflowX:"auto"}},
-      h("table",{style:{width:"100%",tableLayout:"fixed",fontSize:14}},
+      h("table",{style:{width:"100%",minWidth:700,tableLayout:"fixed",fontSize:14}},
         h("colgroup",null,
-          h("col",{style:{width:"26%"}}), h("col",{style:{width:"15%"}}), h("col",{style:{width:"20%"}}),
-          h("col",{style:{width:"20%"}}), h("col",{style:{width:"11%"}}), h("col",{style:{width:48}})
+          h("col",{style:{width:"24%"}}), h("col",{style:{width:"14%"}}), h("col",{style:{width:"14%"}}),
+          h("col",{style:{width:"14%"}}), h("col",{style:{width:136}}), h("col",{style:{width:104}})
         ),
         h("thead",null, h("tr",{style:{background:"#F1F4F3"}}, ["Nome","Setor","Cargo","Regime","Config.",""].map(hd=>h("th",{key:hd,style:{textAlign:"left",padding:"8px 16px",fontWeight:500,color:muted,whiteSpace:"nowrap"}},hd)))),
         h("tbody",null,
@@ -320,14 +326,16 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
                       h("option",{value:"__outro__"},"+ Outro setor…"))
                   : c.setor),
               h("td",{style:{padding:"10px 16px",color:muted,...truncar},title:c.cargo},c.cargo),
-              h("td",{style:{padding:"10px 16px"}}, h("span",{style:{fontSize:12,padding:"2px 8px",borderRadius:10,background:r.cor+"1A",color:r.cor,display:"inline-block",maxWidth:"100%",...truncar},title:r.label},r.label)),
+              h("td",{style:{padding:"10px 8px"}}, h("span",{style:{fontSize:11,padding:"2px 7px",borderRadius:10,background:r.cor+"1A",color:r.cor,display:"inline-block",maxWidth:"100%"},title:r.label},r.label)),
               h("td",{style:{padding:"10px 16px"}},
-                (editavel && c.situacao==="A") ? h(ConfigInline,{colaborador:c,onSalvar:patch=>salvarConfig(c,patch)}) :
+                (editavel && c.situacao==="A") ? h(ConfigInline,{key:`${c.regime}|${c.grupo}|${c.grupo_ref}|${c.ciclo_inicio}`,colaborador:c,onSalvar:patch=>salvarConfig(c,patch)}) :
                 c.precisaConfiguracao ? h("span",{style:{fontSize:10,color:danger}},"⚠ pendente") :
                 h("span",{style:{fontSize:12,color:faint}}, precisaParidade(c.regime) ? `${rotuloGrupo(grupoNaEscala(c,proximoDia21()))} (${nomeEscala(proximoDia21())})` : (c.ciclo_inicio || "—"))
               ),
-              h("td",{style:{padding:"10px 16px",textAlign:"right",whiteSpace:"nowrap"}},
-                editavel ? h("button",{className:"btn",onClick:()=>remover(c.id),style:{color:danger},title:"Remover"},"🗑") : h("span",{style:{color:faint}},"🔒")
+              h("td",{style:{padding:"10px 8px",textAlign:"right",whiteSpace:"nowrap"}},
+                editavel ? h("div",{style:{display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center"}},
+                  h(Button,{onClick:()=>{setAviso(null);setEditando(c);},"aria-label":`Editar ${c.nome}`,title:"Editar colaborador",style:{padding:"4px 10px",fontSize:12}},"Editar"),
+                  h("button",{className:"btn",onClick:()=>remover(c.id),style:{color:danger},title:"Remover"},"🗑")) : h("span",{style:{color:faint}},"🔒")
               )
             );
           })
@@ -335,6 +343,72 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
       )
       )
     )
+    )
+  );
+}
+
+// Janela "Editar colaborador": envia só o que mudou.
+function EditarColaborador({token,colaborador:c,setores,cargos,onFechar,onSalvo}){
+  const ref=proximoDia21();
+  const inicial={nome:c.nome,chapa:c.chapa||"",setor:c.setor,cargo:c.cargo,coren:c.coren||"",regime:c.regime,
+    grupo:grupoNaEscala(c,ref)||"",ciclo_inicio:c.ciclo_inicio||"",situacao:c.situacao==="A"?"A":"inativo"};
+  const [form,setForm]=useState(inicial);
+  const [erro,setErro]=useState(null);
+  const [salvando,setSalvando]=useState(false);
+  const mudar=k=>e=>{ const v=e.target.value; setForm(f=>({...f,[k]:v})); };
+  useEffect(()=>{ const tecla=e=>{ if(e.key==="Escape") onFechar(); }; window.addEventListener("keydown",tecla); return ()=>window.removeEventListener("keydown",tecla); },[]);
+
+  async function salvar(e){
+    e.preventDefault(); setErro(null);
+    const novo={...form};
+    ["nome","setor","cargo","coren"].forEach(k=>{ novo[k]=novo[k].trim().toUpperCase(); });
+    novo.chapa=novo.chapa.trim();
+    if(!novo.nome||!novo.setor||!novo.cargo) return setErro("Preencha nome, setor e cargo.");
+    const dados={};
+    Object.keys(novo).forEach(k=>{ if(novo[k]!==inicial[k]) dados[k]=novo[k]; });
+    // grupo e ciclo só valem para o regime que os usa
+    if(!precisaParidade(novo.regime)) delete dados.grupo;
+    if(!precisaCiclo(novo.regime)) delete dados.ciclo_inicio;
+    if((dados.regime||dados.grupo!==undefined)&&precisaParidade(novo.regime)&&!novo.grupo) return setErro("Escolha o grupo: Par ou Ímpar.");
+    if((dados.regime||dados.ciclo_inicio!==undefined)&&precisaCiclo(novo.regime)&&!novo.ciclo_inicio) return setErro("Informe o início do ciclo.");
+    if(Object.keys(dados).length===0) return onFechar();
+    if(dados.grupo) dados.grupo_ref=ref;
+    const avisos=[];
+    if(dados.setor) avisos.push(`Mover de ${c.setor} para ${dados.setor}${setores.includes(dados.setor)?"":" (setor novo)"}. A troca vale para as próximas escalas.`);
+    if(dados.regime||dados.grupo||dados.ciclo_inicio) avisos.push("Mudar regime, grupo ou ciclo recalcula os plantões desta pessoa também nas escalas já geradas, inclusive as antigas.");
+    if(dados.situacao==="inativo") avisos.push("Inativo não entra em novas escalas. As já geradas não mudam.");
+    if(avisos.length&&!window.confirm(`${c.nome}\n\n${avisos.join("\n\n")}\n\nSalvar?`)) return;
+    setSalvando(true);
+    try{ await api(`/api/colaboradores/${c.id}`,token,{method:"PATCH",body:JSON.stringify(dados)}); }
+    catch(e2){ setErro(e2.message); setSalvando(false); return; }
+    onSalvo(novo.nome);
+  }
+  const campo=(rotulo,k,extra)=>h(Field,{label:rotulo}, h(Input,{"aria-label":rotulo,value:form[k],onChange:mudar(k),...extra}));
+  const lista=(rotulo,k,opcoes)=>h(Field,{label:rotulo}, h(Select,{"aria-label":rotulo,value:form[k],onChange:mudar(k)}, opcoes.map(([v,t])=>h("option",{key:v,value:v,disabled:v===""},t))));
+
+  return h("div",{style:{position:"fixed",inset:0,background:"rgba(22,35,43,.45)",zIndex:50,overflowY:"auto",padding:16,display:"flex"}},
+    h("form",{role:"dialog","aria-modal":true,"aria-label":"Editar colaborador",onSubmit:salvar,style:{background:panel,borderRadius:8,padding:20,width:"100%",maxWidth:560,margin:"auto"}},
+      h("h2",{style:{fontSize:16,fontWeight:600,margin:"0 0 4px"}},"Editar colaborador"),
+      h("p",{style:{fontSize:12,color:muted,margin:"0 0 16px"}},c.nome),
+      h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:12}},
+        h("div",{style:{gridColumn:"1 / -1"}}, campo("Nome","nome",{autoFocus:true})),
+        campo("Setor","setor",{list:"editar-setores"}),
+        campo("Cargo","cargo",{list:"editar-cargos"}),
+        campo("Chapa","chapa"),
+        campo("COREN (opcional)","coren"),
+        lista("Regime","regime",REGIME_ORDEM.map(k=>[k,REGIMES[k].label])),
+        precisaParidade(form.regime) && lista(`Grupo na escala ${nomeEscala(ref)}`,"grupo",[["","Escolha…"],["par","Par"],["impar","Ímpar"]]),
+        precisaCiclo(form.regime) && campo("Início do ciclo (1º dia de trabalho)","ciclo_inicio",{type:"date"}),
+        lista("Situação","situacao",[["A","Ativo"],["inativo","Inativo/afastado"]])
+      ),
+      h("datalist",{id:"editar-setores"}, setores.map(s=>h("option",{key:s,value:s}))),
+      h("datalist",{id:"editar-cargos"}, cargos.map(s=>h("option",{key:s,value:s}))),
+      c.chapa && h("p",{style:{fontSize:12,color:muted,margin:"14px 0 0"}},"Nome, cargo, regime e situação também vêm da planilha do RH. Se ela estiver diferente, a próxima importação troca pelo que está lá."),
+      erro && h("p",{role:"alert",style:{fontSize:13,color:danger,margin:"14px 0 0"}},erro),
+      h("div",{style:{display:"flex",justifyContent:"flex-end",gap:8,marginTop:18}},
+        h(Button,{type:"button",onClick:onFechar},"Cancelar"),
+        h(Button,{primary:true,type:"submit",disabled:salvando},salvando?"Salvando…":"Salvar alterações")
+      )
     )
   );
 }
@@ -351,7 +425,7 @@ function ConfigInline({colaborador,onSalvar}){
       h("span",{style:{fontSize:10,color:faint}},`escala ${nomeEscala(ref)}`));
   }
   if (precisaCiclo(colaborador.regime)){
-    return h("input",{type:"date",value:ciclo,onChange:e=>{setCiclo(e.target.value);onSalvar({ciclo_inicio:e.target.value});},style:{fontSize:12,border:`1px solid ${corBorda}`,borderRadius:4,padding:"4px 6px"}});
+    return h("input",{type:"date",value:ciclo,onChange:e=>{setCiclo(e.target.value);onSalvar({ciclo_inicio:e.target.value});},style:{width:"100%",fontSize:12,border:`1px solid ${corBorda}`,borderRadius:4,padding:"4px 6px"}});
   }
   return h("span",{style:{fontSize:12,color:faint}},"—");
 }

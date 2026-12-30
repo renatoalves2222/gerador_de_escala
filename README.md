@@ -36,7 +36,8 @@ O banco Postgres já está provisionado no Railway, no projeto **escala-upa-dagu
 - `POST /api/me/senha` `{atual, nova}` → cada pessoa troca a própria senha
 - `GET  /api/colaboradores` (qualquer gestor autenticado — visualização total)
 - `POST /api/colaboradores` (só nos seus setores)
-- `PATCH /api/colaboradores/:id` (editar dados, ou definir `grupo`/`ciclo_inicio`)
+- `PATCH /api/colaboradores/:id` (editar chapa, nome, setor, cargo, COREN, regime, situação, ou definir
+  `grupo`/`ciclo_inicio`); na tela, botão **Editar** em cada linha de Colaboradores
 - `POST /api/colaboradores/importar` (multipart, campo `arquivo`; só admin) — faz upsert
   por `Chapa`, então reenviar o arquivo atualiza quem já existe sem duplicar
 - `POST /api/escalas` `{setor, inicio, responsavel, excluidos:[]}` → gera a escala do ciclo

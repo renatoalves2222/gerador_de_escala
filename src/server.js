@@ -55,10 +55,22 @@ async function autenticar(req, res, next) {
     next(e);
   }
 }
+// horário do administrativo: "08:00–17:00", vazio (sem horário) ou undefined quando é inválido
+function limparHorario(v) {
+  const s = String(v || "").trim();
+  if (!s) return null;
+  const m = s.match(/^([01]\d|2[0-3]):([0-5]\d)\s*[-–]\s*([01]\d|2[0-3]):([0-5]\d)$/);
+  return m ? `${m[1]}:${m[2]}–${m[3]}:${m[4]}` : undefined;
+}
+const ERRO_HORARIO = "Informe a entrada e a saída do horário (ex.: 08:00 e 17:00).";
+const temHorarioProprio = (regime) => !!REGIMES[regime] && REGIMES[regime].tipo === "semanal";
 // escala com vários setores: só edita quem é responsável por TODOS eles (ou admin)
 function setoresDaEscala(escala) {
   return escala.setores && escala.setores.length ? escala.setores : [escala.setor];
 }
+const nomeDaEscala = (escala) => escala.nome || escala.responsavel;
+const NOME_ESCALA_MAX = 80;
+const limparNomeEscala = (v) => String(v || "").replace(/\s+/g, " ").trim().toUpperCase() || null;
 function podeEditarEscala(gestor, escala) {
   return gestor.is_admin || setoresDaEscala(escala).every((s) => gestor.setores.includes(s));
 }
@@ -242,11 +254,14 @@ app.post("/api/colaboradores", autenticar, ah(async (req, res) => {
   const setorU = setor.toUpperCase();
   if (!podeEditarSetor(req.gestor, setorU)) return res.status(403).json({ erro: `Você não é responsável por ${setorU}.` });
   if (!Object.hasOwn(REGIMES, regime) || REGIMES_FORA_DE_USO.includes(regime)) return res.status(400).json({ erro: "Regime inválido." });
+  const horario = limparHorario(req.body.horario_adm);
+  if (horario === undefined) return res.status(400).json({ erro: ERRO_HORARIO });
   const { rows } = await pool.query(
-    `INSERT INTO colaboradores (nome, setor, cargo, regime, grupo, grupo_ref, ciclo_inicio, coren, situacao)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'A') RETURNING *`,
+    `INSERT INTO colaboradores (nome, setor, cargo, regime, grupo, grupo_ref, ciclo_inicio, coren, horario_adm, situacao)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'A') RETURNING *`,
     [nome.toUpperCase(), setorU, cargo.toUpperCase(), regime, grupo || null, grupo ? (grupo_ref || null) : null, ciclo_inicio || null,
-     coren && String(coren).trim() ? String(coren).trim().toUpperCase() : null]
+     coren && String(coren).trim() ? String(coren).trim().toUpperCase() : null,
+     temHorarioProprio(regime) ? horario : null]
   );
   res.status(201).json(rows[0]);
 }));
@@ -274,6 +289,10 @@ app.patch("/api/colaboradores/:id", autenticar, ah(async (req, res) => {
   if (req.body.regime !== atual.regime && REGIMES_FORA_DE_USO.includes(req.body.regime)) return res.status(400).json({ erro: "Este regime não é mais usado." });
   if (req.body.situacao !== undefined && !["A", "inativo"].includes(req.body.situacao)) return res.status(400).json({ erro: "Situação inválida." });
   if (req.body.ciclo_inicio === "") req.body.ciclo_inicio = null;
+  if (req.body.horario_adm !== undefined) {
+    req.body.horario_adm = limparHorario(req.body.horario_adm);
+    if (req.body.horario_adm === undefined) return res.status(400).json({ erro: ERRO_HORARIO });
+  }
   // a chapa liga a pessoa à planilha do RH: não pode repetir nem ser apagada
   if (req.body.chapa !== undefined) {
     const chapa = String(req.body.chapa || "").trim();
@@ -284,7 +303,7 @@ app.patch("/api/colaboradores/:id", autenticar, ah(async (req, res) => {
     }
     req.body.chapa = chapa || null;
   }
-  const campos = ["chapa", "nome", "setor", "cargo", "regime", "grupo", "grupo_ref", "ciclo_inicio", "situacao", "coren"];
+  const campos = ["chapa", "nome", "setor", "cargo", "regime", "grupo", "grupo_ref", "ciclo_inicio", "situacao", "coren", "horario_adm"];
   const sets = [];
   const valores = [];
   campos.forEach((campo) => {
@@ -390,7 +409,7 @@ app.get("/api/escalas/ocupados", autenticar, ah(async (req, res) => {
   const { inicio } = req.query;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(inicio || "")) return res.status(400).json({ erro: "Informe o início (YYYY-MM-DD)." });
   const { rows } = await pool.query(
-    `SELECT DISTINCT ON (a.colaborador_id) a.colaborador_id, e.responsavel, e.setor
+    `SELECT DISTINCT ON (a.colaborador_id) a.colaborador_id, e.responsavel, e.nome, e.setor
        FROM alocacoes a JOIN escalas e ON e.id = a.escala_id
       WHERE e.inicio <= $2 AND e.fim >= $1 ORDER BY a.colaborador_id, e.criado_em`,
     [inicio, fimDoCiclo(inicio)]
@@ -400,6 +419,8 @@ app.get("/api/escalas/ocupados", autenticar, ah(async (req, res) => {
 
 app.post("/api/escalas", autenticar, ah(async (req, res) => {
   const { setor, setores, inicio, responsavel, excluidos } = req.body || {};
+  const nome = limparNomeEscala((req.body || {}).nome);
+  if (nome && nome.length > NOME_ESCALA_MAX) return res.status(400).json({ erro: `O nome da escala pode ter até ${NOME_ESCALA_MAX} letras.` });
   // aceita vários setores (escala única juntando todos) ou o campo antigo "setor"
   const listaSetores = [...new Set((Array.isArray(setores) && setores.length ? setores : setor ? [setor] : [])
     .map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
@@ -436,8 +457,8 @@ app.post("/api/escalas", autenticar, ah(async (req, res) => {
   try {
     await client.query("BEGIN");
     const { rows: escRows } = await client.query(
-      `INSERT INTO escalas (setor, setores, inicio, fim, responsavel, criado_por) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [setorU, setoresIncluidos, inicio, fimISO, responsavel.trim().toUpperCase(), req.gestor.id]
+      `INSERT INTO escalas (setor, setores, inicio, fim, responsavel, criado_por, nome) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [setorU, setoresIncluidos, inicio, fimISO, responsavel.trim().toUpperCase(), req.gestor.id, nome]
     );
     const escala = escRows[0];
     for (const c of incluidos) {
@@ -513,6 +534,98 @@ app.get("/api/escalas", autenticar, ah(async (req, res) => {
   res.json(rows);
 }));
 
+// edita uma escala já gerada, sem perder férias, dias mudados e ordem de quem continua nela.
+// { nome, responsavel, incluir: [ids de colaboradores], remover: [ids de alocações],
+//   horarios: { idDoColaborador: "08:00–17:00" ou null } } — só o que vier muda.
+// O horário é do cadastro da pessoa (administrativo): vale em todas as escalas dela.
+app.patch("/api/escalas/:id", autenticar, ah(async (req, res) => {
+  const b = req.body || {};
+  const lista = (v) => [...new Set((Array.isArray(v) ? v : []).map(String))];
+  const incluir = lista(b.incluir), remover = lista(b.remover);
+  const nome = limparNomeEscala(b.nome);
+  const responsavel = String(b.responsavel || "").trim().toUpperCase();
+  if (nome && nome.length > NOME_ESCALA_MAX) return res.status(400).json({ erro: `O nome da escala pode ter até ${NOME_ESCALA_MAX} letras.` });
+  if (b.responsavel !== undefined && !responsavel) return res.status(400).json({ erro: "Informe o responsável pelo setor." });
+  const horarios = Object.entries(b.horarios || {}).map(([id, v]) => [id, limparHorario(v)]);
+  if (horarios.some(([, v]) => v === undefined)) return res.status(400).json({ erro: ERRO_HORARIO });
+
+  const recusar = (status, erro) => Object.assign(new Error(erro), { status });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query("SELECT * FROM escalas WHERE id = $1 FOR UPDATE", [req.params.id]);
+    const escala = rows[0];
+    if (!escala) throw recusar(404, "Escala não encontrada.");
+    if (!podeEditarEscala(req.gestor, escala)) throw recusar(403, "Você não é responsável por este setor.");
+    let setores = setoresDaEscala(escala);
+
+    if (incluir.length || remover.length) {
+      const { rows: atuais } = await client.query(
+        "SELECT a.id, a.colaborador_id, c.nome, c.setor FROM alocacoes a JOIN colaboradores c ON c.id = a.colaborador_id WHERE a.escala_id = $1",
+        [escala.id]
+      );
+      const saem = atuais.filter((a) => remover.includes(a.id));
+      const ficam = atuais.filter((a) => !remover.includes(a.id));
+      if (saem.length !== remover.length || atuais.some((a) => incluir.includes(a.colaborador_id))) {
+        throw recusar(409, "A lista de colaboradores desta escala mudou. Abra a escala de novo e refaça a edição.");
+      }
+      if (!ficam.length && !incluir.length) throw recusar(400, "A escala precisa ter pelo menos um colaborador.");
+      for (const a of saem) {
+        const protegidos = await diasProtegidos(req.gestor, a.id, escala.inicio, escala.fim);
+        if (protegidos.length) throw recusar(403, `${a.nome}: ${erroDiasProtegidos(protegidos)}`);
+      }
+
+      const { rows: entram } = await client.query("SELECT * FROM colaboradores WHERE id::text = ANY($1)", [incluir]);
+      if (entram.length !== incluir.length) throw recusar(404, "Colaborador não encontrado.");
+      const { rows: ocupados } = await client.query(
+        `SELECT a.colaborador_id, e.nome, e.responsavel FROM alocacoes a JOIN escalas e ON e.id = a.escala_id
+          WHERE a.colaborador_id::text = ANY($1) AND e.inicio <= $3 AND e.fim >= $2`,
+        [incluir, escala.inicio, escala.fim]
+      );
+      for (const c of entram) {
+        if (!podeEditarSetor(req.gestor, c.setor)) throw recusar(403, `Você não é responsável por ${c.setor}.`);
+        if (c.situacao !== "A") throw recusar(400, `${c.nome} está inativo.`);
+        if (precisaConfiguracao(c)) throw recusar(400, `${c.nome}: defina Par/Ímpar ou o início do ciclo na aba Colaboradores.`);
+        const outra = ocupados.find((o) => o.colaborador_id === c.id);
+        if (outra) throw recusar(409, `${c.nome} já está na escala ${nomeDaEscala(outra)} neste período.`);
+      }
+
+      await client.query("DELETE FROM alocacoes WHERE id::text = ANY($1)", [remover]);
+      for (const c of entram) await client.query("INSERT INTO alocacoes (escala_id, colaborador_id) VALUES ($1,$2)", [escala.id, c.id]);
+
+      // sai o setor que perdeu a última pessoa; entra o setor de quem foi incluído
+      const novos = entram.map((c) => c.setor);
+      const vazio = (s) => saem.some((a) => a.setor === s) && !ficam.some((a) => a.setor === s) && !novos.includes(s);
+      const restantes = [...new Set([...setores.filter((s) => !vazio(s)), ...novos])];
+      if (restantes.length) setores = restantes;
+    }
+
+    for (const [id, horario] of horarios) {
+      const { rows: [c] } = await client.query(
+        "SELECT c.* FROM colaboradores c JOIN alocacoes a ON a.colaborador_id = c.id WHERE a.escala_id = $1 AND c.id::text = $2",
+        [escala.id, id]
+      );
+      if (!c) throw recusar(409, "A lista de colaboradores desta escala mudou. Abra a escala de novo e refaça a edição.");
+      if (!podeEditarSetor(req.gestor, c.setor)) throw recusar(403, `Você não é responsável por ${c.setor}, o setor atual de ${c.nome}.`);
+      if (!temHorarioProprio(c.regime)) throw recusar(400, `${c.nome} é de plantão: o horário já vem do regime.`);
+      await client.query("UPDATE colaboradores SET horario_adm = $2, atualizado_em = now() WHERE id = $1", [c.id, horario]);
+    }
+
+    const { rows: salvas } = await client.query(
+      "UPDATE escalas SET nome = $2, responsavel = $3, setores = $4, setor = $5 WHERE id = $1 RETURNING *",
+      [escala.id, b.nome !== undefined ? nome : escala.nome, responsavel || escala.responsavel, setores, setores.join(" / ")]
+    );
+    await client.query("COMMIT");
+    res.json(salvas[0]);
+  } catch (e) {
+    await client.query("ROLLBACK");
+    if (!e.status) throw e;
+    res.status(e.status).json({ erro: e.message });
+  } finally {
+    client.release();
+  }
+}));
+
 app.delete("/api/escalas/:id", autenticar, ah(async (req, res) => {
   const { rows } = await pool.query("SELECT setor, setores FROM escalas WHERE id = $1", [req.params.id]);
   if (!rows[0]) return res.status(404).json({ erro: "Escala não encontrada." });
@@ -554,6 +667,7 @@ async function montarGrade(escalaId) {
     ordem: a.ordem_exibicao, // não é a.ordem: no banco em uso, colaboradores tem uma coluna "ordem" antiga
     colaborador: {
       id: a.id, nome: a.nome, setor: a.setor, cargo: a.cargo, regime: a.regime, coren: a.coren || null,
+      horario: temHorarioProprio(a.regime) ? a.horario_adm : null, // os plantões têm o horário do regime
       // par/ímpar relativo ao mês de início DESTA escala (inverte após mês de 31 dias)
       grupo: REGIMES[a.regime] && REGIMES[a.regime].tipo === "paridade" ? grupoNaEscala(a, escala.inicio) : a.grupo,
     },
@@ -581,7 +695,7 @@ app.get("/api/escalas/:id/pdf", autenticar, ah(async (req, res) => {
   const grade = await montarGrade(req.params.id);
   if (!grade) return res.status(404).json({ erro: "Escala não encontrada." });
   res.setHeader("Content-Type", "application/pdf");
-  const nomeArq = (setoresDaEscala(grade.escala).length > 1 ? grade.escala.responsavel : grade.escala.setor).replace(/[^A-Za-z0-9]+/g, "-");
+  const nomeArq = (grade.escala.nome || (setoresDaEscala(grade.escala).length > 1 ? grade.escala.responsavel : grade.escala.setor)).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "-");
   res.setHeader("Content-Disposition", `inline; filename="escala-${nomeArq}-${grade.escala.inicio}.pdf"`);
   gerarPdfEscala(grade, res);
 }));

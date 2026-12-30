@@ -21,10 +21,12 @@ function fmtBR(iso) { const [y,m,d] = iso.split("-"); return `${d}/${m}/${y}`; }
 // Horários impressos na linha: o do cadastro, mais o do outro turno quando algum dia foi mudado
 // à mão. Se todos os plantões saíram no outro turno, só o horário dele.
 const HORARIO_TURNO = { PD: REGIMES.doze36Diurno.horario, PN: REGIMES.doze36Noturno.horario };
-function horariosDaLinha(doCadastro, codigos) {
+// No administrativo o horário é o de cada pessoa, definido no cadastro ou em "Editar escala".
+function horariosDaLinha(doRegime, daPessoa, codigos) {
+  const doCadastro = doRegime || daPessoa;
   const turnos = ["PD", "PN"].filter((t) => codigos.includes(t));
-  if (doCadastro) return turnos.length ? turnos.map((t) => HORARIO_TURNO[t]) : [doCadastro];
-  // administrativo não tem horário no cadastro: só identifica o da noite
+  if (doCadastro) return turnos.length ? turnos.map((t) => (t === "PD" && daPessoa) || HORARIO_TURNO[t]) : [doCadastro];
+  // administrativo sem horário definido: só identifica o da noite
   if (!turnos.includes("PN")) return [""];
   return [turnos.length > 1 ? `PN ${HORARIO_TURNO.PN}` : HORARIO_TURNO.PN];
 }
@@ -48,12 +50,15 @@ function gerarPdfEscala({ escala, dias, linhas, blocos }, res) {
 
   const alturaTopo = 96;
   const alturaFaixa = 16;
-  // escala com vários setores leva o nome do responsável; a faixa cresce para caber todos os setores
+  // o nome sai na faixa quando a escala tem um próprio; com vários setores e sem nome, vale o do responsável. A faixa cresce para caber todos os setores
   const variosSetores = multiSetor || (escala.setores && escala.setores.length > 1);
   const textoSetor = `${variosSetores ? "SETORES" : "SETOR"}: ${escala.setor}`;
+  const comNome = variosSetores || !!escala.nome;
+  const textoNome = `ESCALA: ${escala.nome || escala.responsavel}`;
   const medida = new PDFDocument({ autoFirstPage: false });
-  const alturaTextoSetores = variosSetores ? medida.font("Helvetica-Bold").fontSize(6.5).heightOfString(textoSetor, { width: colIdent - 8 }) : 0;
-  const alturaSetorMes = Math.max(24, Math.ceil(alturaTextoSetores) + 16);
+  const alturaNome = comNome ? Math.ceil(medida.font("Helvetica-Bold").fontSize(8).heightOfString(textoNome, { width: colIdent - 8 })) : 0;
+  const alturaTextoSetores = comNome ? medida.font("Helvetica-Bold").fontSize(6.5).heightOfString(textoSetor, { width: colIdent - 8 }) : 0;
+  const alturaSetorMes = Math.max(24, Math.ceil(alturaTextoSetores) + alturaNome + 6);
   const alturaCabecalhoDias = 26;
   const alturaLinha = 14;
   const alturaCorpo = totalLinhasComGrupo * alturaLinha;
@@ -110,9 +115,9 @@ function gerarPdfEscala({ escala, dias, linhas, blocos }, res) {
   doc.moveTo(x0 + largSetor, y).lineTo(x0 + largSetor, y + alturaSetorMes).stroke(COR_BORDA);
   doc.moveTo(x0 + largSetor + colHorario, y).lineTo(x0 + largSetor + colHorario, y + alturaSetorMes).stroke(COR_BORDA);
   doc.moveTo(x0 + colIdent + colHorario + larguraGrade, y).lineTo(x0 + colIdent + colHorario + larguraGrade, y + alturaSetorMes + alturaCabecalhoDias).stroke(COR_BORDA);
-  if (variosSetores) {
-    doc.font("Helvetica-Bold").fontSize(8).text(`ESCALA: ${escala.responsavel}`, x0 + 4, y + 3, { width: largSetor - 8, height: 9, ellipsis: true });
-    doc.fontSize(6.5).text(textoSetor, x0 + 4, y + 13, { width: largSetor - 8 });
+  if (comNome) {
+    doc.font("Helvetica-Bold").fontSize(8).text(textoNome, x0 + 4, y + 3, { width: largSetor - 8 });
+    doc.fontSize(6.5).text(textoSetor, x0 + 4, y + 4 + alturaNome, { width: largSetor - 8 });
   } else doc.font("Helvetica-Bold").fontSize(textoSetor.length > 45 ? 6.5 : 8).text(textoSetor, x0 + 4, y + (textoSetor.length > 45 ? 3 : 5), { width: largSetor - 8, height: alturaSetorMes - 4, ellipsis: true });
   const periodoTexto = `${fmtBR(dias[0])} A ${fmtBR(dias[dias.length - 1])} - ${MESES[new Date(dias[dias.length - 1] + "T00:00:00").getMonth()]}`;
   doc.font("Helvetica-Bold").fontSize(7).text("MÊS", x0 + largSetor + colHorario, y + 2, { width: larguraGrade, align: "center" });
@@ -166,7 +171,7 @@ function gerarPdfEscala({ escala, dias, linhas, blocos }, res) {
       doc.text(linha.colaborador.nome, x0 + 3, y + 3.5, { width: colNome - 6, ellipsis: true });
       doc.text(linha.colaborador.cargo, x0 + colNome + 2, y + 3.5, { width: colCargo - 4, ellipsis: true });
       if (temCoren) doc.text(linha.colaborador.coren || "", x0 + colNome + colCargo + 2, y + 3.5, { width: colCoren - 4, align: "center", ellipsis: true });
-      const horarios = horariosDaLinha(r.horario, linha.dias);
+      const horarios = horariosDaLinha(r.horario, linha.colaborador.horario, linha.dias);
       if (horarios.length > 1) doc.fontSize(5.5);
       horarios.forEach((t, i) => {
         doc.text(t, x0 + colIdent + 2, y + (horarios.length > 1 ? 1.8 + i * 5.8 : 3.5), { width: colHorario - 4, align: "center", lineBreak: false });

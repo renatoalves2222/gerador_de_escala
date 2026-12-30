@@ -76,6 +76,8 @@ async function initSchema() {
   await pool.query("ALTER TABLE colaboradores ADD COLUMN IF NOT EXISTS grupo_ref date");
   // COREN dos colaboradores assistenciais (enfermeiros/técnicos) — aparece no PDF da escala.
   await pool.query("ALTER TABLE colaboradores ADD COLUMN IF NOT EXISTS coren text");
+  // horário de quem trabalha em horário administrativo ("08:00–17:00"); os plantões têm horário fixo por regime
+  await pool.query("ALTER TABLE colaboradores ADD COLUMN IF NOT EXISTS horario_adm text");
   // setor_rh = último setor informado pela planilha do RH. Permite que o gestor
   // troque o setor no sistema sem que a próxima importação desfaça a troca:
   // a importação só muda o setor quando o próprio RH mudar o setor da pessoa.
@@ -85,6 +87,8 @@ async function initSchema() {
   // escalas.setores guarda a lista. Escalas antigas = lista com um setor só.
   await pool.query("ALTER TABLE escalas ADD COLUMN IF NOT EXISTS setores text[]");
   await pool.query("UPDATE escalas SET setores = ARRAY[setor] WHERE setores IS NULL");
+  // nome próprio da escala (vazio = ela leva o nome do responsável)
+  await pool.query("ALTER TABLE escalas ADD COLUMN IF NOT EXISTS nome text");
   // posição definida pelo gestor na exibição da escala (vazio = ordem padrão)
   await pool.query("ALTER TABLE alocacoes ADD COLUMN IF NOT EXISTS ordem integer");
   // Migração única: quem já tinha grupo sem referência passa a usar a escala

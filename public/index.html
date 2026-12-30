@@ -44,6 +44,15 @@ const COR_CODIGO = {PD:amber,PN:indigo,FE:"#8B5CF6",FF:"#B45309"};
 const corDoCodigo = c => COR_CODIGO[c]||faint;
 const precisaParidade = r => r==="doze36Diurno"||r==="doze36Noturno";
 const precisaCiclo = r => r==="doze48Diurno"||r==="doze48Noturno";
+const temHorario = r => r==="administrativo"||r==="parcial4h"; // horário definido por pessoa, não pelo regime
+const horarioIncompleto = v => { const [e,s]=String(v||"").split("–"); return !e!==!s; };
+// entrada e saída, guardadas juntas como "08:00–17:00"
+function CampoHorario({value,onChange,nome}){
+  const [entrada="",saida=""]=(value||"").split("–");
+  const mudar=(e,s)=>onChange(e||s?`${e}–${s}`:"");
+  const campo=(rotulo,v,f)=>h("input",{type:"time","aria-label":`${rotulo}${nome?` de ${nome}`:""}`,value:v,onChange:ev=>f(ev.target.value),style:{border:`1px solid ${line}`,borderRadius:6,padding:"5px 6px",fontSize:13,color:ink,background:panel}});
+  return h("div",{style:{display:"flex",alignItems:"center",gap:6,fontSize:13,color:muted}}, campo("Entrada",entrada,v=>mudar(v,saida)), "às", campo("Saída",saida,v=>mudar(entrada,v)));
+}
 const WEEKDAYS = ["DOM","SEG","TER","QUA","QUI","SEX","SÁB"];
 const fmtBR = iso => { const [y,m,d]=iso.split("-"); return `${d}/${m}`; };
 const addDaysISO = (iso,n) => { const d=new Date(iso+"T00:00:00"); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); };
@@ -174,7 +183,7 @@ function Painel({token,gestor,onLogout}){
         carregando ? h(Carregando) :
         aba==="colaboradores" ? h(Colaboradores,{token,gestor,colaboradores,recarregar:recarregarColaboradores,podeEditar}) :
         aba==="nova" ? h(NovaEscala,{token,gestor,colaboradores,podeEditar,onGerada:esc=>{ setEscalaGerada(esc); setAba("escala"); }}) :
-        aba==="escala" ? h(VisaoEscala,{token,gestor,podeEditar,escalaInicial:escalaGerada}) :
+        aba==="escala" ? h(VisaoEscala,{token,gestor,colaboradores,recarregar:recarregarColaboradores,podeEditar,escalaInicial:escalaGerada}) :
         aba==="gestores" && gestor.is_admin ? h(Usuarios,{token,gestor,colaboradores}) : null
       )
     )
@@ -183,7 +192,7 @@ function Painel({token,gestor,onLogout}){
 
 // =========================================================== Colaboradores
 function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
-  const [form,setForm]=useState({nome:"",setor:"",cargo:"",coren:"",regime:"doze36Diurno",grupo:"par",ciclo_inicio:""});
+  const [form,setForm]=useState({nome:"",setor:"",cargo:"",coren:"",regime:"doze36Diurno",grupo:"par",ciclo_inicio:"",horario_adm:""});
   const [erro,setErro]=useState(null);
   const FILTROS_VAZIOS={busca:"",setor:"",cargo:"",regime:"",situacao:"A",config:"",coren:"",meus:false};
   const [filtros,setFiltros]=useState(FILTROS_VAZIOS);
@@ -234,8 +243,9 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
         grupo: precisaParidade(form.regime)?form.grupo:null,
         grupo_ref: precisaParidade(form.regime)?proximoDia21():null,
         ciclo_inicio: precisaCiclo(form.regime)?form.ciclo_inicio:null,
+        horario_adm: temHorario(form.regime)?form.horario_adm:null,
       })});
-      setForm({nome:"",setor:"",cargo:"",coren:"",regime:"doze36Diurno",grupo:"par",ciclo_inicio:""});
+      setForm({nome:"",setor:"",cargo:"",coren:"",regime:"doze36Diurno",grupo:"par",ciclo_inicio:"",horario_adm:""});
       recarregar();
     }catch(e){ setErro(e.message); }
   }
@@ -271,6 +281,7 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
           h(Field,{label:"Regime"}, h(Select,{value:form.regime,onChange:e=>setForm(f=>({...f,regime:e.target.value}))}, REGIME_ORDEM.map(k=>h("option",{key:k,value:k},REGIMES[k].label)))),
           precisaParidade(form.regime) && h(Field,{label:`Grupo na escala ${nomeEscala(proximoDia21())}`}, h(Select,{value:form.grupo,onChange:e=>setForm(f=>({...f,grupo:e.target.value}))}, h("option",{value:"par"},"Par"), h("option",{value:"impar"},"Ímpar"))),
           precisaCiclo(form.regime) && h(Field,{label:"Início do ciclo (1º dia de trabalho)"}, h(Input,{type:"date",value:form.ciclo_inicio,onChange:e=>setForm(f=>({...f,ciclo_inicio:e.target.value}))})),
+          temHorario(form.regime) && h(Field,{label:"Horário de trabalho"}, h(CampoHorario,{value:form.horario_adm,onChange:v=>setForm(f=>({...f,horario_adm:v}))})),
           erro && h("p",{style:{fontSize:12,color:danger}},erro),
           h(Button,{primary:true,onClick:cadastrar},"+ Cadastrar")
         )
@@ -357,7 +368,7 @@ function Colaboradores({token,gestor,colaboradores,recarregar,podeEditar}){
 function EditarColaborador({token,colaborador:c,setores,cargos,onFechar,onSalvo}){
   const ref=proximoDia21();
   const inicial={nome:c.nome,chapa:c.chapa||"",setor:c.setor,cargo:c.cargo,coren:c.coren||"",regime:c.regime,
-    grupo:grupoNaEscala(c,ref)||"",ciclo_inicio:c.ciclo_inicio||"",situacao:c.situacao==="A"?"A":"inativo"};
+    grupo:grupoNaEscala(c,ref)||"",ciclo_inicio:c.ciclo_inicio||"",situacao:c.situacao==="A"?"A":"inativo",horario_adm:c.horario_adm||""};
   const [form,setForm]=useState(inicial);
   const [erro,setErro]=useState(null);
   const [salvando,setSalvando]=useState(false);
@@ -375,6 +386,8 @@ function EditarColaborador({token,colaborador:c,setores,cargos,onFechar,onSalvo}
     // grupo e ciclo só valem para o regime que os usa
     if(!precisaParidade(novo.regime)) delete dados.grupo;
     if(!precisaCiclo(novo.regime)) delete dados.ciclo_inicio;
+    if(!temHorario(novo.regime)) delete dados.horario_adm;
+    else if(horarioIncompleto(novo.horario_adm)) return setErro("Informe a entrada e a saída do horário.");
     if((dados.regime||dados.grupo!==undefined)&&precisaParidade(novo.regime)&&!novo.grupo) return setErro("Escolha o grupo: Par ou Ímpar.");
     if((dados.regime||dados.ciclo_inicio!==undefined)&&precisaCiclo(novo.regime)&&!novo.ciclo_inicio) return setErro("Informe o início do ciclo.");
     if(Object.keys(dados).length===0) return onFechar();
@@ -405,6 +418,7 @@ function EditarColaborador({token,colaborador:c,setores,cargos,onFechar,onSalvo}
         lista("Regime","regime",regimesCom([c.regime]).map(k=>[k,REGIMES[k].label])),
         precisaParidade(form.regime) && lista(`Grupo na escala ${nomeEscala(ref)}`,"grupo",[["","Escolha…"],["par","Par"],["impar","Ímpar"]]),
         precisaCiclo(form.regime) && campo("Início do ciclo (1º dia de trabalho)","ciclo_inicio",{type:"date"}),
+        temHorario(form.regime) && h(Field,{label:"Horário de trabalho (aparece na escala)"}, h(CampoHorario,{value:form.horario_adm,onChange:v=>setForm(f=>({...f,horario_adm:v}))})),
         lista("Situação","situacao",[["A","Ativo"],["inativo","Inativo/afastado"]])
       ),
       h("datalist",{id:"editar-setores"}, setores.map(s=>h("option",{key:s,value:s}))),
@@ -447,6 +461,7 @@ function proximoDia21(){
 function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
   const [inicio,setInicio]=useState(proximoDia21());
   const [setoresSel,setSetoresSel]=useState([]);
+  const [nome,setNome]=useState("");
   const [responsavel,setResponsavel]=useState(gestor.nome||"");
   const [excluidos,setExcluidos]=useState({});
   const [erro,setErro]=useState(null);
@@ -486,7 +501,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
     if(setoresSel.length===0||faltas.length>0) return;
     setEnviando(true);
     try{
-      const data = await api("/api/escalas",token,{method:"POST",body:JSON.stringify({setores:setoresSel,inicio,responsavel,excluidos:Object.keys(excluidos).filter(id=>excluidos[id])})});
+      const data = await api("/api/escalas",token,{method:"POST",body:JSON.stringify({setores:setoresSel,inicio,nome,responsavel,excluidos:Object.keys(excluidos).filter(id=>excluidos[id])})});
       setResultado(data); setExcluidos({});
       setTimeout(()=>onGerada(data.escala),900);
     }catch(e){ setErro(e.message); }
@@ -498,8 +513,9 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
       h(Field,{label:"Início do ciclo"}, h(Input,{type:"date",value:inicio,onChange:e=>setInicio(e.target.value)})),
       h("p",{style:{fontSize:12,color:muted}},"Fim do ciclo: ",h("strong",null,fmtBR(fimDoCiclo(inicio)))),
       Number(inicio.slice(-2))!==21 && h("p",{style:{fontSize:11,color:"#D98B2B"}},"⚠ O ciclo da unidade sempre começa no dia 21. Confira a data."),
-      h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)}),
-        h("p",{style:{fontSize:11,color:muted,margin:"4px 0 0"}},"A escala fica com este nome.")),
+      h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)})),
+      h(Field,{label:"Nome da escala (opcional)"}, h(Input,{"aria-label":"Nome da escala",value:nome,maxLength:80,onChange:e=>setNome(e.target.value)}),
+        h("p",{style:{fontSize:11,color:muted,margin:"4px 0 0"}},"Em branco, a escala fica com o nome do responsável.")),
       h(Field,{label:setoresSel.length>1?`Setores (${setoresSel.length} — escala única)`:"Setor(es)"},
         h("div",{style:{display:"flex",flexDirection:"column",gap:6,maxHeight:260,overflowY:"auto"}},
           setoresProprios.map(st=>{
@@ -518,7 +534,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
       blocos.length===0 ? h(EmptyHint,{text:"Nenhum colaborador ativo nos setores marcados."}) :
       h("div",{style:{display:"flex",flexDirection:"column",gap:16}},
         setoresOcupados.length>0 && h("div",{role:"status",style:{fontSize:13,color:"#8A5A12",background:"#D98B2B1A",border:"1px solid #D98B2B",borderRadius:8,padding:"10px 14px"}},
-          `Já ${setoresOcupados.length>1?"estão":"está"} em outra escala deste período: ${setoresOcupados.join(", ")}. Para juntar tudo em uma escala só, exclua a escala anterior na aba Escalas e gere de novo com todos os setores marcados. Ao excluir, os dias mudados à mão e as férias lançadas nela se perdem.`),
+          `Já ${setoresOcupados.length>1?"estão":"está"} em outra escala deste período: ${setoresOcupados.join(", ")}. Para juntar tudo em uma escala só, abra essa escala na aba Escalas e use “Editar escala” para incluir os outros setores nela.`),
         blocos.map(({setor:st,cargo:cg}) => h("div",{key:st+"|"+cg,style:{background:panel,border:`1px solid ${line}`,borderRadius:8,padding:16}},
           h("div",{style:{fontSize:14,fontWeight:600,marginBottom:12}}, setoresSel.length>1 && h("span",{style:{color:teal}},st+" · "), cg),
           h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}},
@@ -529,7 +545,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
                 h("span",{style:{width:16,height:16,borderRadius:3,background:incluido?r.cor:"#EDEFEE",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:11,flexShrink:0}}, incluido?"✓":""),
                 h("span",{style:{flex:1}},c.nome),
                 !bloqueado && precisaParidade(c.regime) && h("span",{style:{fontSize:10,color:r.cor,fontWeight:600}},rotuloGrupo(grupoNaEscala(c,inicio)).toUpperCase()),
-                ocupado ? h("span",{style:{fontSize:10,color:muted,textAlign:"right"}},`já na escala de ${ocupado.responsavel}`) :
+                ocupado ? h("span",{style:{fontSize:10,color:muted,textAlign:"right"}},`já na escala ${nomeDaEsc(ocupado)}`) :
                 bloqueado && h("span",{style:{fontSize:10,color:danger}},"⚠ falta configurar")
               );
             })
@@ -546,8 +562,9 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
 }
 
 // ============================================================== VisaoEscala
+const nomeDaEsc = e => e.nome||e.responsavel; // sem nome próprio, a escala leva o do responsável
 const setoresDaEsc = e => e.setores&&e.setores.length?e.setores:[e.setor];
-function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
+function VisaoEscala({token,gestor,colaboradores,recarregar,podeEditar,escalaInicial}){
   const [setores,setSetores]=useState([]);
   const [setorAtivo,setSetorAtivo]=useState(null);
   const [escalas,setEscalas]=useState([]);
@@ -559,6 +576,7 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   const [exportando,setExportando]=useState(false);
   const [diaAberto,setDiaAberto]=useState(null); // {linha,dia,code} na janela "Mudar dia"
   const [ordenando,setOrdenando]=useState(false);
+  const [editando,setEditando]=useState(false);
   const [painelFerias,setPainelFerias]=useState(false);
   const [ferias,setFerias]=useState({alocacaoId:"",inicio:"",fim:""});
   const [salvandoFerias,setSalvandoFerias]=useState(false);
@@ -601,6 +619,15 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   }
   async function gravarOrdem(alocacoes){
     await api(`/api/escalas/${escalaId}/ordem`,token,{method:"PUT",body:JSON.stringify({alocacoes})});
+    setGrade(await api(`/api/escalas/${escalaId}/grade`,token));
+  }
+  async function gravarEscala(dados){
+    const salva = await api(`/api/escalas/${escalaId}`,token,{method:"PATCH",body:JSON.stringify(dados)});
+    if(Object.keys(dados.horarios).length) await recarregar(); // o horário fica no cadastro da pessoa
+    setPainelFerias(false); // a lista de pessoas pode ter mudado
+    // o setor aberto saiu da escala: passa para um que continua nela
+    if(!setoresDaEsc(salva).includes(setorAtivo)) return setSetorAtivo(setoresDaEsc(salva)[0]);
+    setEscalas(es=>es.map(e=>e.id===salva.id?salva:e));
     setGrade(await api(`/api/escalas/${escalaId}/grade`,token));
   }
   function clicarDia(linha,dia,code){
@@ -648,7 +675,7 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url; a.download = `escala-${(setoresDaEsc(grade.escala).length>1?grade.escala.responsavel:grade.escala.setor).replace(/[^A-Za-z0-9]+/g,"-")}-${grade.escala.inicio}.pdf`;
+      a.href = url; a.download = `escala-${(grade.escala.nome||(setoresDaEsc(grade.escala).length>1?grade.escala.responsavel:grade.escala.setor)).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9]+/g,"-")}-${grade.escala.inicio}.pdf`;
       document.body.appendChild(a); a.click(); a.remove();
       URL.revokeObjectURL(url);
     } catch(e){ window.alert(e.message || "Não foi possível exportar."); }
@@ -670,7 +697,7 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   const seletorPeriodos = h("div",{style:{display:"flex",gap:8,flexWrap:"wrap",marginBottom:16}},
     escalas.map(e=>h("button",{key:e.id,className:"btn",onClick:()=>abrirEscala(e.id),
       style:{fontSize:13,textAlign:"left",padding:"6px 12px",borderRadius:6,border:`1px solid ${e.id===escalaId?teal:line}`,background:e.id===escalaId?teal+"12":panel,color:e.id===escalaId?teal:muted,fontWeight:e.id===escalaId?600:400}},
-      h("div",{style:{fontWeight:600}},e.responsavel),
+      h("div",{style:{fontWeight:600}},nomeDaEsc(e)),
       h("div",{style:{fontSize:12}},`${fmtBR(e.inicio)} a ${fmtBR(e.fim)}`),
       setoresDaEsc(e).length>1 && h("div",{style:{fontSize:11,opacity:.8,maxWidth:320}},setoresDaEsc(e).join(" + "))
     ))
@@ -680,7 +707,8 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
 
   const linhaResponsavel = h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8,marginBottom:12}},
     h("p",{style:{fontSize:12,color:muted,display:"flex",gap:6,alignItems:"center",margin:0}},
-      "Responsável: ", h("strong",null,grade.escala.responsavel),
+      grade.escala.nome && h("span",null,"Escala: ",h("strong",null,grade.escala.nome)," ·"),
+      h("span",null,"Responsável: ",h("strong",null,grade.escala.responsavel)),
       !podeEditarEsc() && h("span",{style:{color:faint}}," 🔒 somente leitura")
     ),
     h("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}},
@@ -689,6 +717,7 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
         h("button",{className:"btn",onClick:()=>setModo("dia"),style:{fontSize:12,padding:"6px 10px",background:modo==="dia"?teal:panel,color:modo==="dia"?"#fff":muted}},"Por dia")
       ),
       h(Button,{onClick:exportarPdf,disabled:exportando,style:{padding:"4px 10px",fontSize:12}}, exportando?h(Spinner):null," Exportar PDF"),
+      podeEditarEsc() && h(Button,{onClick:()=>setEditando(true),style:{padding:"4px 10px",fontSize:12}}, "✎ Editar escala"),
       podeEditarEsc() && h(Button,{onClick:()=>setOrdenando(true),style:{padding:"4px 10px",fontSize:12}}, "↕ Ordem de exibição"),
             podeEditarEsc() && h(Button,{onClick:abrirPainelFerias,style:{padding:"4px 10px",fontSize:12,color:"#8B5CF6",borderColor:painelFerias?"#8B5CF6":line}}, "🏖 Lançar férias"),
       podeEditarEsc() && h(Button,{onClick:excluirEscala,disabled:excluindo,style:{color:danger,borderColor:line,padding:"4px 10px",fontSize:12}}, excluindo?h(Spinner):null," Excluir esta escala")
@@ -713,7 +742,7 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
             return h("tr",{key:linha.alocacaoId,style:{borderTop:`1px solid ${line}`}},
               h("td",{style:{position:"sticky",left:0,padding:"6px 12px",background:panel,borderRight:`1px solid ${line}`}},
                 h("div",{style:{fontWeight:500}},linha.colaborador.nome),
-                h("div",{style:{fontSize:10,color:faint}},`${grade.escala.setores&&grade.escala.setores.length>1?linha.colaborador.setor+" · ":""}${linha.colaborador.cargo}${linha.colaborador.coren?" · COREN "+linha.colaborador.coren:""} · ${r.label}${linha.colaborador.grupo&&precisaParidade(linha.colaborador.regime)?" "+rotuloGrupo(linha.colaborador.grupo):""}`)
+                h("div",{style:{fontSize:10,color:faint}},`${grade.escala.setores&&grade.escala.setores.length>1?linha.colaborador.setor+" · ":""}${linha.colaborador.cargo}${linha.colaborador.coren?" · COREN "+linha.colaborador.coren:""} · ${r.label}${linha.colaborador.grupo&&precisaParidade(linha.colaborador.regime)?" "+rotuloGrupo(linha.colaborador.grupo):""}${linha.colaborador.horario?" · "+linha.colaborador.horario:""}`)
               ),
               grade.dias.map((dia,di)=>{
                 const code = linha.dias[di];
@@ -782,8 +811,98 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   return h("div",null, header, seletorPeriodos, linhaResponsavel, painel,
     podeEditarEsc() && modo==="grade" && h("p",{style:{fontSize:12,color:muted,margin:"0 0 8px"}}, `Clique em um dia para escolher a sigla: ${grade.legenda.map(([c])=>c).join(", ")}.`),
     modo==="grade"?tabela:porDia, h(Legenda,{legenda:grade.legenda}),
+    editando && h(EditarEscala,{token,grade,colaboradores,podeEditar,onFechar:()=>setEditando(false),onGravar:gravarEscala}),
     ordenando && h(OrdemExibicao,{grade,onFechar:()=>setOrdenando(false),onGravar:gravarOrdem}),
     diaAberto && h(MudarDia,{...diaAberto,editaDias,legenda:grade.legenda,onFechar:()=>setDiaAberto(null),diasEscala:grade.dias,onGravar:codigo=>gravarDia(diaAberto.linha.alocacaoId,diaAberto.dia,codigo),onGravarDias:dias=>gravarDias(diaAberto.linha.alocacaoId,dias)}));
+}
+
+// Janela "Editar escala": nome, responsável e quem está nela. Quem continua não perde férias, dias mudados nem ordem.
+function EditarEscala({token,grade,colaboradores,podeEditar,onFechar,onGravar}){
+  const esc=grade.escala;
+  const [nome,setNome]=useState(esc.nome||"");
+  const [responsavel,setResponsavel]=useState(esc.responsavel);
+  const [mudou,setMudou]=useState({}); // id do colaborador -> marcado agora (só quem foi clicado)
+  const [horarios,setHorarios]=useState({}); // id do colaborador -> horário digitado agora
+  const [horarioTodos,setHorarioTodos]=useState("");
+  const [setoresExtras,setSetoresExtras]=useState([]);
+  const [ocupados,setOcupados]=useState(null);
+  const [erro,setErro]=useState(null);
+  const [salvando,setSalvando]=useState(false);
+  useEffect(()=>{ const tecla=e=>{ if(e.key==="Escape") onFechar(); }; window.addEventListener("keydown",tecla); return ()=>window.removeEventListener("keydown",tecla); },[]);
+  useEffect(()=>{ api(`/api/escalas/ocupados?inicio=${esc.inicio}`,token).then(l=>setOcupados(Object.fromEntries(l.map(o=>[o.colaborador_id,o])))).catch(e=>setErro(e.message)); },[]);
+
+  const naEscala=Object.fromEntries(grade.linhas.map(l=>[l.colaborador.id,l]));
+  const marcado=c=>mudou[c.id]!==undefined?mudou[c.id]:!!naEscala[c.id];
+  const impedimento=c=>naEscala[c.id]?null:ocupados[c.id]?`já na escala ${nomeDaEsc(ocupados[c.id])}`:c.precisaConfiguracao?"⚠ falta configurar":null;
+  const doSetor=st=>[...grade.linhas.map(l=>l.colaborador).filter(c=>c.setor===st),...colaboradores.filter(c=>c.setor===st&&c.situacao==="A"&&!naEscala[c.id])]
+    .sort((a,b)=>a.cargo.localeCompare(b.cargo)||a.nome.localeCompare(b.nome));
+  const setores=[...new Set([...setoresDaEsc(esc),...grade.linhas.map(l=>l.colaborador.setor),...setoresExtras])];
+  const outros=[...new Set(colaboradores.filter(c=>c.situacao==="A").map(c=>c.setor))].filter(s=>podeEditar(s)&&!setores.includes(s)).sort();
+  // setor novo entra com todos os que estão livres, como na Nova Escala
+  function incluirSetor(st){
+    setSetoresExtras(l=>[...l,st]);
+    setMudou(m=>({...m,...Object.fromEntries(doSetor(st).filter(c=>!impedimento(c)).map(c=>[c.id,true]))}));
+  }
+  const remover=grade.linhas.filter(l=>!marcado(l.colaborador));
+  const incluir=colaboradores.filter(c=>!naEscala[c.id]&&mudou[c.id]);
+  // administrativo: cada um tem o seu horário (os plantões seguem o do regime)
+  const adms=[...grade.linhas.map(l=>l.colaborador).filter(marcado),...incluir].filter(c=>temHorario(c.regime)&&podeEditar(c.setor)).sort((a,b)=>a.nome.localeCompare(b.nome));
+  const horarioSalvo=c=>(naEscala[c.id]?c.horario:c.horario_adm)||"";
+  const horarioDe=c=>horarios[c.id]!==undefined?horarios[c.id]:horarioSalvo(c);
+
+  async function salvar(e){
+    e.preventDefault(); setErro(null);
+    if(!responsavel.trim()) return setErro("Informe o responsável pelo setor.");
+    if(remover.length===grade.linhas.length&&!incluir.length) return setErro("Deixe pelo menos um colaborador marcado.");
+    const incompleto=adms.find(c=>horarioIncompleto(horarioDe(c)));
+    if(incompleto) return setErro(`Informe a entrada e a saída de ${incompleto.nome}.`);
+    const comDias=remover.filter(l=>Object.keys(l.manuais).length);
+    if(remover.length&&!window.confirm(`Tirar da escala:\n${remover.map(l=>l.colaborador.nome).join("\n")}`+(comDias.length?`\n\nFérias e dias mudados à mão se perdem para: ${comDias.map(l=>l.colaborador.nome).join(", ")}.`:"")+"\n\nSalvar?")) return;
+    setSalvando(true);
+    try{ await onGravar({nome,responsavel,incluir:incluir.map(c=>c.id),remover:remover.map(l=>l.alocacaoId),
+      horarios:Object.fromEntries(adms.filter(c=>horarioDe(c)!==horarioSalvo(c)).map(c=>[c.id,horarioDe(c)]))}); onFechar(); }
+    catch(e2){ setErro(e2.message); setSalvando(false); }
+  }
+
+  return h("div",{style:{position:"fixed",inset:0,background:"rgba(22,35,43,.45)",zIndex:50,padding:16,display:"flex"}},
+    h("form",{role:"dialog","aria-modal":true,"aria-label":"Editar escala",onSubmit:salvar,style:{background:panel,borderRadius:8,width:"100%",maxWidth:600,margin:"auto",maxHeight:"100%",display:"flex",flexDirection:"column"}},
+      h("div",{style:{padding:"20px 20px 12px"}},
+        h("h2",{style:{fontSize:16,fontWeight:600,margin:"0 0 4px"}},"Editar escala"),
+        h("p",{style:{fontSize:13,color:muted,margin:0}},`${fmtBR(esc.inicio)} a ${fmtBR(esc.fim)}. Férias, dias mudados e ordem de quem continua na escala não mudam.`)),
+      h("div",{style:{overflowY:"auto",padding:"0 20px",display:"flex",flexDirection:"column",gap:14}},
+        h(Field,{label:"Nome da escala"}, h(Input,{"aria-label":"Nome da escala",autoFocus:true,value:nome,maxLength:80,placeholder:responsavel,onChange:e=>setNome(e.target.value)}),
+          h("p",{style:{fontSize:12,color:muted,margin:"4px 0 0"}},"Aparece na tela e no PDF. Em branco, vale o nome do responsável.")),
+        h(Field,{label:"Responsável pelo setor"}, h(Input,{"aria-label":"Responsável pelo setor",value:responsavel,onChange:e=>setResponsavel(e.target.value)})),
+        !ocupados ? !erro && h(Carregando) : h(Field,{label:"Colaboradores na escala"},
+          h("div",{style:{display:"flex",flexDirection:"column",gap:12}},
+            setores.map(st=>h("div",{key:st,style:{border:`1px solid ${line}`,borderRadius:8,flexShrink:0}},
+              h("div",{style:{padding:"8px 10px",background:"#EDEFEE",borderRadius:"8px 8px 0 0",fontSize:13,fontWeight:600}},st),
+              doSetor(st).map(c=>{
+                const motivo=impedimento(c);
+                return h("label",{key:c.id,style:{display:"flex",alignItems:"center",gap:8,padding:"6px 10px",borderTop:`1px solid ${line}`,fontSize:13,color:motivo?faint:ink,cursor:motivo?"default":"pointer"}},
+                  h("input",{type:"checkbox",checked:marcado(c),disabled:!!motivo,onChange:e=>{ const v=e.target.checked; setMudou(m=>({...m,[c.id]:v})); }}),
+                  h("span",{style:{flex:1,minWidth:0}},c.nome,h("span",{style:{fontSize:11,color:muted}}," · "+c.cargo)),
+                  motivo&&h("span",{style:{fontSize:11,color:muted,textAlign:"right"}},motivo));
+              }))),
+            outros.length>0 && h(Select,{"aria-label":"Incluir outro setor",value:"",onChange:e=>incluirSetor(e.target.value)},
+              h("option",{value:""},"+ Incluir outro setor…"), outros.map(s=>h("option",{key:s,value:s},s))))),
+        ocupados && adms.length>0 && h(Field,{label:"Horário de trabalho do administrativo"},
+          h("div",{style:{border:`1px solid ${line}`,borderRadius:8}},
+            adms.length>1 && h("div",{style:{display:"flex",alignItems:"center",flexWrap:"wrap",gap:8,padding:"8px 10px",background:"#EDEFEE",borderRadius:"8px 8px 0 0"}},
+              h("span",{style:{flex:1,minWidth:120,fontSize:13,fontWeight:600}},"Mesmo horário para todos"),
+              h(CampoHorario,{value:horarioTodos,onChange:setHorarioTodos,nome:"todos"}),
+              h(Button,{type:"button",disabled:!horarioTodos||horarioIncompleto(horarioTodos),onClick:()=>setHorarios(Object.fromEntries(adms.map(c=>[c.id,horarioTodos]))),style:{padding:"4px 10px",fontSize:13,background:panel,opacity:!horarioTodos||horarioIncompleto(horarioTodos)?.5:1}},"Aplicar")),
+            adms.map((c,i)=>h("div",{key:c.id,style:{display:"flex",alignItems:"center",flexWrap:"wrap",gap:8,padding:"6px 10px",borderTop:i||adms.length>1?`1px solid ${line}`:"none"}},
+              h("span",{style:{flex:1,minWidth:120,fontSize:13}},c.nome),
+              h(CampoHorario,{value:horarioDe(c),onChange:v=>setHorarios(m=>({...m,[c.id]:v})),nome:c.nome})))),
+          h("p",{style:{fontSize:12,color:muted,margin:"4px 0 0"}},"Aparece na tela e no PDF. Fica no cadastro da pessoa e vale para todas as escalas dela."))),
+      h("div",{style:{padding:"12px 20px 20px"}},
+        (incluir.length>0||remover.length>0) && h("p",{role:"status",style:{fontSize:13,color:muted,margin:"0 0 10px"}},[incluir.length&&`Entram: ${incluir.length}`,remover.length&&`Saem: ${remover.length}`].filter(Boolean).join(" · ")),
+        erro && h("p",{role:"alert",style:{fontSize:13,color:danger,margin:"0 0 10px"}},erro),
+        h("div",{style:{display:"flex",justifyContent:"flex-end",gap:8}},
+          h(Button,{type:"button",onClick:onFechar},"Cancelar"),
+          h(Button,{primary:true,type:"submit",disabled:salvando||!ocupados},salvando?"Salvando…":"Salvar alterações"))))
+  );
 }
 
 // Janela "Ordem de exibição": ordem dos blocos (as faixas cinza do PDF) e das pessoas dentro de cada um.

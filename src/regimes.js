@@ -8,6 +8,7 @@ const REGIMES = {
   doze48Diurno: { label: "12x48 Diurno", tipo: "ciclo48", horario: "07:00–19:00", codigo: "PD" },
   doze48Noturno: { label: "12x48 Noturno", tipo: "ciclo48", horario: "19:00–07:00", codigo: "PN" },
   administrativo: { label: "Administrativo (40h)", tipo: "semanal", codigo: "PD" },
+  // não é mais oferecido (decisão do Renato, 30/12/2026); fica só para quem já está cadastrado assim
   parcial4h: { label: "Parcial (4h/dia)", tipo: "semanal", codigo: "PD" },
 };
 
@@ -129,4 +130,6 @@ const LEGENDA = [
 ];
 const CODIGOS_DIA = LEGENDA.map(([codigo]) => codigo);
 
-module.exports = { LEGENDA, CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };
+const REGIMES_FORA_DE_USO = ["parcial4h"];
+
+module.exports = { REGIMES_FORA_DE_USO, LEGENDA, CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };

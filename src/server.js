@@ -245,7 +245,26 @@ app.patch("/api/colaboradores/:id", autenticar, ah(async (req, res) => {
     if (!novo) return res.status(400).json({ erro: "Informe o novo setor." });
     req.body.setor = novo;
   }
-  const campos = ["nome", "setor", "cargo", "grupo", "grupo_ref", "ciclo_inicio", "situacao", "coren"];
+  for (const [campo, rotulo] of [["nome", "o nome"], ["cargo", "o cargo"]]) {
+    if (req.body[campo] === undefined) continue;
+    const v = String(req.body[campo] || "").trim().toUpperCase();
+    if (!v) return res.status(400).json({ erro: `Informe ${rotulo}.` });
+    req.body[campo] = v;
+  }
+  if (req.body.regime !== undefined && !Object.hasOwn(REGIMES, req.body.regime)) return res.status(400).json({ erro: "Regime inválido." });
+  if (req.body.situacao !== undefined && !["A", "inativo"].includes(req.body.situacao)) return res.status(400).json({ erro: "Situação inválida." });
+  if (req.body.ciclo_inicio === "") req.body.ciclo_inicio = null;
+  // a chapa liga a pessoa à planilha do RH: não pode repetir nem ser apagada
+  if (req.body.chapa !== undefined) {
+    const chapa = String(req.body.chapa || "").trim();
+    if (!chapa && atual.chapa) return res.status(400).json({ erro: "A chapa não pode ficar vazia." });
+    if (chapa) {
+      const { rows: outros } = await pool.query("SELECT nome FROM colaboradores WHERE chapa = $1 AND id <> $2", [chapa, atual.id]);
+      if (outros[0]) return res.status(409).json({ erro: `A chapa ${chapa} já é de ${outros[0].nome}.` });
+    }
+    req.body.chapa = chapa || null;
+  }
+  const campos = ["chapa", "nome", "setor", "cargo", "regime", "grupo", "grupo_ref", "ciclo_inicio", "situacao", "coren"];
   const sets = [];
   const valores = [];
   campos.forEach((campo) => {

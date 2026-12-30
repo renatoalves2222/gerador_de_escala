@@ -441,7 +441,7 @@ function proximoDia21(){
 function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
   const [inicio,setInicio]=useState(proximoDia21());
   const [setoresSel,setSetoresSel]=useState([]);
-  const [responsavel,setResponsavel]=useState("");
+  const [responsavel,setResponsavel]=useState(gestor.nome||"");
   const [excluidos,setExcluidos]=useState({});
   const [erro,setErro]=useState(null);
   const [resultado,setResultado]=useState(null);
@@ -454,6 +454,13 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
   setoresSel.forEach(st=>{
     [...new Set(doSetor.filter(c=>c.setor===st).map(c=>c.cargo))].forEach(cg=>blocos.push({setor:st,cargo:cg}));
   });
+  // o que ainda impede de gerar: aparece ao lado do botão, em vez de só deixá-lo apagado
+  const configurados = doSetor.filter(c=>!c.precisaConfiguracao);
+  const faltas = [];
+  if(!inicio) faltas.push("Informe o início do ciclo.");
+  if(!responsavel.trim()) faltas.push('Preencha o campo "Responsável pelo setor".');
+  if(doSetor.length>0 && configurados.length===0) faltas.push('Todos estão com "falta configurar": defina Par/Ímpar ou o início do ciclo na aba Colaboradores.');
+  else if(configurados.length>0 && configurados.every(c=>excluidos[c.id])) faltas.push("Marque pelo menos um colaborador.");
   function toggleSetor(st){
     setSetoresSel(sel=>sel.includes(st)?sel.filter(x=>x!==st):[...sel,st]);
     setResultado(null);
@@ -461,11 +468,11 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
 
   async function gerar(){
     setErro(null); setResultado(null);
-    if(setoresSel.length===0||!responsavel.trim()) return;
+    if(setoresSel.length===0||faltas.length>0) return;
     setEnviando(true);
     try{
       const data = await api("/api/escalas",token,{method:"POST",body:JSON.stringify({setores:setoresSel,inicio,responsavel,excluidos:Object.keys(excluidos).filter(id=>excluidos[id])})});
-      setResultado(data); setExcluidos({}); setResponsavel("");
+      setResultado(data); setExcluidos({});
       setTimeout(onGerada,900);
     }catch(e){ setErro(e.message); }
     finally{ setEnviando(false); }
@@ -476,6 +483,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
       h(Field,{label:"Início do ciclo"}, h(Input,{type:"date",value:inicio,onChange:e=>setInicio(e.target.value)})),
       h("p",{style:{fontSize:12,color:muted}},"Fim do ciclo: ",h("strong",null,fmtBR(fimDoCiclo(inicio)))),
       Number(inicio.slice(-2))!==21 && h("p",{style:{fontSize:11,color:"#D98B2B"}},"⚠ O ciclo da unidade sempre começa no dia 21. Confira a data."),
+      h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)})),
       h(Field,{label:setoresSel.length>1?`Setores (${setoresSel.length} — escala única)`:"Setor(es)"},
         h("div",{style:{display:"flex",flexDirection:"column",gap:6,maxHeight:260,overflowY:"auto"}},
           setoresProprios.map(st=>{
@@ -486,7 +494,6 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
         )),
       setoresSel.length>1 && h("p",{style:{fontSize:11,color:muted,margin:0}},"Os setores marcados vão sair juntos em uma única escala e um único PDF."),
       setoresProprios.length===0 && h("p",{style:{fontSize:12,color:danger}},"Você não é responsável por nenhum setor com colaboradores."),
-      h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)})),
       erro && h("p",{style:{fontSize:12,color:danger}},erro),
       resultado && h("p",{style:{fontSize:12,color:teal}},`Escala gerada — ${resultado.incluidos} colaborador(es) incluído(s).`)
     ),
@@ -509,8 +516,10 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
             })
           )
         )),
-        h("div",{style:{display:"flex",justifyContent:"flex-end",paddingTop:8}},
-          h(Button,{primary:true,disabled:!responsavel.trim()||enviando,onClick:gerar}, enviando?h(Spinner):null,setoresSel.length>1?" Gerar escala única →":" Gerar escala →")
+        h("div",{style:{display:"flex",justifyContent:"flex-end",alignItems:"center",flexWrap:"wrap",gap:12,paddingTop:8}},
+          faltas.length>0 && h("div",{role:"status",style:{fontSize:13,color:danger,textAlign:"right"}}, faltas.map(f=>h("div",{key:f},"⚠ "+f))),
+          erro && h("div",{role:"alert",style:{fontSize:13,color:danger,textAlign:"right"}},erro),
+          h(Button,{primary:true,disabled:faltas.length>0||enviando,onClick:gerar}, enviando?h(Spinner):null,setoresSel.length>1?" Gerar escala única →":" Gerar escala →")
         )
       )
     )

@@ -539,6 +539,44 @@ app.put("/api/alocacoes/:id/override", autenticar, ah(async (req, res) => {
   res.status(204).end();
 }));
 
+// vários dias de uma vez: { dias: { "YYYY-MM-DD": sigla ou null (volta ao automático) } }. Grava tudo ou nada.
+app.put("/api/alocacoes/:id/dias", autenticar, ah(async (req, res) => {
+  const mudancas = Object.entries((req.body || {}).dias || {});
+  if (!mudancas.length || mudancas.length > 31) return res.status(400).json({ erro: "Informe os dias a mudar." });
+  if (mudancas.some(([dia]) => !/^\d{4}-\d{2}-\d{2}$/.test(dia))) return res.status(400).json({ erro: "Informe os dias em YYYY-MM-DD." });
+  if (mudancas.some(([, codigo]) => codigo !== null && !CODIGOS_DIA.includes(codigo))) return res.status(400).json({ erro: "Código inválido." });
+  const { rows: aloc } = await pool.query(
+    `SELECT a.id, e.setor, e.setores, e.inicio, e.fim FROM alocacoes a JOIN escalas e ON e.id = a.escala_id WHERE a.id = $1`,
+    [req.params.id]
+  );
+  if (!aloc[0]) return res.status(404).json({ erro: "Alocação não encontrada." });
+  if (!podeEditarEscala(req.gestor, aloc[0])) return res.status(403).json({ erro: "Você não é responsável por este setor." });
+  const datas = mudancas.map(([dia]) => dia).sort();
+  if (datas[0] < aloc[0].inicio || datas[datas.length - 1] > aloc[0].fim) return res.status(400).json({ erro: "O período não cabe nesta escala." });
+  if (!podeEditarDias(req.gestor) && mudancas.some(([, codigo]) => codigo && !CODIGOS_LIVRES.includes(codigo))) {
+    return res.status(403).json({ erro: "Você não tem autorização para mudar os dias da escala. Peça ao administrador." });
+  }
+  const protegidos = (await diasProtegidos(req.gestor, req.params.id, datas[0], datas[datas.length - 1])).filter((d) => datas.includes(d));
+  if (protegidos.length) return res.status(403).json({ erro: erroDiasProtegidos(protegidos) });
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("DELETE FROM overrides WHERE alocacao_id = $1 AND dia = ANY($2::date[])", [req.params.id, datas]);
+    for (const [dia, codigo] of mudancas) {
+      if (!codigo) continue;
+      await client.query("INSERT INTO overrides (alocacao_id, dia, codigo, alterado_por, alterado_em) VALUES ($1,$2,$3,$4,now())", [req.params.id, dia, codigo, req.gestor.nome]);
+    }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+  res.status(204).end();
+}));
+
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
 // UPA Jurunas: Controle de Escala em /jurunas (dados próprios em cde_docs; não mexe na Terra Firme)

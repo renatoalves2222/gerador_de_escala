@@ -483,6 +483,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
       h(Field,{label:"Início do ciclo"}, h(Input,{type:"date",value:inicio,onChange:e=>setInicio(e.target.value)})),
       h("p",{style:{fontSize:12,color:muted}},"Fim do ciclo: ",h("strong",null,fmtBR(fimDoCiclo(inicio)))),
       Number(inicio.slice(-2))!==21 && h("p",{style:{fontSize:11,color:"#D98B2B"}},"⚠ O ciclo da unidade sempre começa no dia 21. Confira a data."),
+      h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)})),
       h(Field,{label:setoresSel.length>1?`Setores (${setoresSel.length} — escala única)`:"Setor(es)"},
         h("div",{style:{display:"flex",flexDirection:"column",gap:6,maxHeight:260,overflowY:"auto"}},
           setoresProprios.map(st=>{
@@ -493,7 +494,6 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
         )),
       setoresSel.length>1 && h("p",{style:{fontSize:11,color:muted,margin:0}},"Os setores marcados vão sair juntos em uma única escala e um único PDF."),
       setoresProprios.length===0 && h("p",{style:{fontSize:12,color:danger}},"Você não é responsável por nenhum setor com colaboradores."),
-      h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)})),
       erro && h("p",{style:{fontSize:12,color:danger}},erro),
       resultado && h("p",{style:{fontSize:12,color:teal}},`Escala gerada — ${resultado.incluidos} colaborador(es) incluído(s).`)
     ),

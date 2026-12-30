@@ -33,15 +33,25 @@ function assinar(gestor) {
     { expiresIn: "12h" }
   );
 }
-function autenticar(req, res, next) {
+// A cada acesso confere no banco: bloqueio e mudança de setores valem na hora,
+// sem esperar o login de 12h expirar.
+async function autenticar(req, res, next) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : null;
   if (!token) return res.status(401).json({ erro: "Não autenticado." });
+  let dados;
   try {
-    req.gestor = jwt.verify(token, JWT_SECRET);
-    next();
+    dados = jwt.verify(token, JWT_SECRET);
   } catch {
     return res.status(401).json({ erro: "Sessão inválida ou expirada." });
+  }
+  try {
+    const { rows } = await pool.query("SELECT id, nome, is_admin, setores FROM gestores WHERE id = $1 AND ativo", [dados.id]);
+    if (!rows[0]) return res.status(401).json({ erro: "Seu acesso foi encerrado. Fale com o administrador." });
+    req.gestor = rows[0];
+    next();
+  } catch (e) {
+    next(e);
   }
 }
 // escala com vários setores: só edita quem é responsável por TODOS eles (ou admin)
@@ -59,18 +69,34 @@ function exigirAdmin(req, res, next) {
   next();
 }
 
+const SENHA_MINIMA = 6;
+const limparEmail = (e) => String(e || "").trim().toLowerCase();
+const emailValido = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const limparSetores = (l) => [...new Set((Array.isArray(l) ? l : []).map((x) => String(x).trim().toUpperCase()).filter(Boolean))];
+
 app.post("/api/auth/login", ah(async (req, res) => {
   const { email, senha } = req.body || {};
   if (!email || !senha) return res.status(400).json({ erro: "Informe email e senha." });
-  const { rows } = await pool.query("SELECT * FROM gestores WHERE email = $1", [String(email).toLowerCase()]);
+  const { rows } = await pool.query("SELECT * FROM gestores WHERE btrim(email) = $1", [limparEmail(email)]);
   const gestor = rows[0];
   if (!gestor || !(await bcrypt.compare(senha, gestor.senha_hash))) {
     return res.status(401).json({ erro: "Email ou senha incorretos." });
   }
+  if (!gestor.ativo) return res.status(403).json({ erro: "Usuário bloqueado. Fale com o administrador." });
   res.json({ token: assinar(gestor), gestor: { id: gestor.id, nome: gestor.nome, is_admin: gestor.is_admin, setores: gestor.setores } });
 }));
 
 app.get("/api/me", autenticar, (req, res) => res.json(req.gestor));
+
+// cada pessoa troca a própria senha (a do cadastro é só provisória)
+app.post("/api/me/senha", autenticar, ah(async (req, res) => {
+  const { atual, nova } = req.body || {};
+  if (String(nova || "").length < SENHA_MINIMA) return res.status(400).json({ erro: `A nova senha precisa ter pelo menos ${SENHA_MINIMA} caracteres.` });
+  const { rows } = await pool.query("SELECT senha_hash FROM gestores WHERE id = $1", [req.gestor.id]);
+  if (!(await bcrypt.compare(String(atual || ""), rows[0].senha_hash))) return res.status(400).json({ erro: "Senha atual incorreta." });
+  await pool.query("UPDATE gestores SET senha_hash = $1 WHERE id = $2", [await bcrypt.hash(String(nova), 10), req.gestor.id]);
+  res.status(204).end();
+}));
 
 // ------------------------------------------------------------ gestores
 // lança (ou remove) um código — ex.: FE (férias) — em todos os dias de um período, de uma vez
@@ -105,23 +131,72 @@ app.put("/api/alocacoes/:id/periodo", autenticar, ah(async (req, res) => {
   res.json({ inicio: de, fim: ate });
 }));
 app.get("/api/gestores", autenticar, exigirAdmin, ah(async (req, res) => {
-  const { rows } = await pool.query("SELECT id, nome, email, is_admin, setores, criado_em FROM gestores ORDER BY nome");
+  const { rows } = await pool.query("SELECT id, nome, email, is_admin, setores, ativo, criado_em FROM gestores ORDER BY nome");
   res.json(rows);
 }));
 
 app.post("/api/gestores", autenticar, exigirAdmin, ah(async (req, res) => {
-  const { nome, email, senha, setores, is_admin } = req.body || {};
+  const { senha, setores, is_admin } = req.body || {};
+  const nome = String((req.body || {}).nome || "").trim();
+  const email = limparEmail((req.body || {}).email);
   if (!nome || !email || !senha) return res.status(400).json({ erro: "Nome, email e senha são obrigatórios." });
-  const senha_hash = await bcrypt.hash(senha, 10);
+  if (!emailValido(email)) return res.status(400).json({ erro: "Email inválido." });
+  if (String(senha).length < SENHA_MINIMA) return res.status(400).json({ erro: `A senha precisa ter pelo menos ${SENHA_MINIMA} caracteres.` });
+  const senha_hash = await bcrypt.hash(String(senha), 10);
   try {
     const { rows } = await pool.query(
       `INSERT INTO gestores (nome, email, senha_hash, is_admin, setores)
-       VALUES ($1,$2,$3,$4,$5) RETURNING id, nome, email, is_admin, setores`,
-      [nome.toUpperCase(), String(email).toLowerCase(), senha_hash, !!is_admin, setores || []]
+       VALUES ($1,$2,$3,$4,$5) RETURNING id, nome, email, is_admin, setores, ativo`,
+      [nome.toUpperCase(), email, senha_hash, !!is_admin, limparSetores(setores)]
     );
     res.status(201).json(rows[0]);
   } catch (e) {
-    if (e.code === "23505") return res.status(409).json({ erro: "Já existe um gestor com esse email." });
+    if (e.code === "23505") return res.status(409).json({ erro: "Já existe um usuário com esse email." });
+    throw e;
+  }
+}));
+
+// edita só o que vier no corpo: nome, email, perfil, setores, senha nova, bloqueio
+app.patch("/api/gestores/:id", autenticar, exigirAdmin, ah(async (req, res) => {
+  const b = req.body || {};
+  const sets = [], valores = [];
+  const mudar = (campo, v) => { valores.push(v); sets.push(`${campo} = $${valores.length}`); };
+  if (b.nome !== undefined) {
+    const nome = String(b.nome || "").trim();
+    if (!nome) return res.status(400).json({ erro: "Informe o nome." });
+    mudar("nome", nome.toUpperCase());
+  }
+  if (b.email !== undefined) {
+    const email = limparEmail(b.email);
+    if (!emailValido(email)) return res.status(400).json({ erro: "Email inválido." });
+    mudar("email", email);
+  }
+  if (b.senha) {
+    if (String(b.senha).length < SENHA_MINIMA) return res.status(400).json({ erro: `A senha precisa ter pelo menos ${SENHA_MINIMA} caracteres.` });
+    mudar("senha_hash", await bcrypt.hash(String(b.senha), 10));
+  }
+  // ninguém tira o próprio acesso: assim sempre sobra um administrador
+  const proprio = req.params.id === req.gestor.id;
+  if (b.is_admin !== undefined) {
+    if (proprio && !b.is_admin) return res.status(400).json({ erro: "Você não pode tirar o seu próprio acesso de administrador." });
+    mudar("is_admin", !!b.is_admin);
+  }
+  if (b.ativo !== undefined) {
+    if (proprio && !b.ativo) return res.status(400).json({ erro: "Você não pode bloquear o seu próprio usuário." });
+    mudar("ativo", !!b.ativo);
+  }
+  if (b.setores !== undefined) mudar("setores", limparSetores(b.setores));
+  if (!sets.length) return res.status(400).json({ erro: "Nada para alterar." });
+  valores.push(req.params.id);
+  try {
+    const { rows } = await pool.query(
+      `UPDATE gestores SET ${sets.join(", ")} WHERE id = $${valores.length} RETURNING id, nome, email, is_admin, setores, ativo`,
+      valores
+    );
+    if (!rows[0]) return res.status(404).json({ erro: "Usuário não encontrado." });
+    res.json(rows[0]);
+  } catch (e) {
+    if (e.code === "23505") return res.status(409).json({ erro: "Já existe um usuário com esse email." });
     throw e;
   }
 }));

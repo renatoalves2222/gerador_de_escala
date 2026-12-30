@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS overrides (
 
 async function initSchema() {
   await pool.query(SCHEMA);
+  // usuário bloqueado (ativo = false) não entra mais, mas o cadastro e o histórico ficam.
+  await pool.query("ALTER TABLE gestores ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true");
   // 12x36: grupo_ref = dia 21 da escala em que o "par/ímpar" foi definido.
   await pool.query("ALTER TABLE colaboradores ADD COLUMN IF NOT EXISTS grupo_ref date");
   // COREN dos colaboradores assistenciais (enfermeiros/técnicos) — aparece no PDF da escala.

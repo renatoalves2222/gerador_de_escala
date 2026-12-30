@@ -106,7 +106,7 @@ function registrarCde(app, { ah, JWT_SECRET }) {
     try {
       let atual;
       if (t.legado) {
-        const { rows } = await pool.query("SELECT id, nome, is_admin, unidade FROM gestores WHERE id = $1", [t.id]);
+        const { rows } = await pool.query("SELECT id, nome, is_admin, unidade FROM gestores WHERE id = $1 AND ativo", [t.id]);
         if (rows[0]) atual = legadoParaUsuario(rows[0]);
       } else {
         const { rows } = await pool.query("SELECT id, nome, perfil, unidades, ativo FROM cde_usuarios WHERE id = $1", [t.id]);
@@ -140,7 +140,7 @@ function registrarCde(app, { ah, JWT_SECRET }) {
     if (email) {
       const { rows } = await pool.query("SELECT * FROM gestores WHERE email = $1", [String(email).toLowerCase().trim()]);
       const g = rows[0];
-      if (!g || !(await bcrypt.compare(senha, g.senha_hash))) throw Object.assign(new Error("E-mail ou senha incorretos."), { status: 401 });
+      if (!g || !g.ativo || !(await bcrypt.compare(senha, g.senha_hash))) throw Object.assign(new Error("E-mail ou senha incorretos."), { status: 401 });
       return legadoParaUsuario(g);
     }
     throw Object.assign(new Error("Informe o CPF."), { status: 400 });

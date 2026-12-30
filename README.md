@@ -31,6 +31,9 @@ O banco Postgres já está provisionado no Railway, no projeto **escala-upa-dagu
 
 ## Endpoints principais
 - `POST /api/auth/login` `{email, senha}` → `{token}`
+- `GET/POST /api/gestores`, `PATCH /api/gestores/:id` (só admin) → usuários: cadastrar, editar,
+  trocar senha e bloquear (`ativo: false`); vale na hora, também para quem já está logado
+- `POST /api/me/senha` `{atual, nova}` → cada pessoa troca a própria senha
 - `GET  /api/colaboradores` (qualquer gestor autenticado — visualização total)
 - `POST /api/colaboradores` (só nos seus setores)
 - `PATCH /api/colaboradores/:id` (editar dados, ou definir `grupo`/`ciclo_inicio`)

@@ -32,6 +32,17 @@ const GRUPO_ORDEM = ["par", "impar"];
 
 function fmtBR(iso) { const [y,m,d] = iso.split("-"); return `${d}/${m}/${y}`; }
 
+// Horários impressos na linha: o do cadastro, mais o do outro turno quando algum dia foi mudado
+// à mão. Se todos os plantões saíram no outro turno, só o horário dele.
+const HORARIO_TURNO = { PD: REGIMES.doze36Diurno.horario, PN: REGIMES.doze36Noturno.horario };
+function horariosDaLinha(doCadastro, codigos) {
+  const turnos = ["PD", "PN"].filter((t) => codigos.includes(t));
+  if (doCadastro) return turnos.length ? turnos.map((t) => HORARIO_TURNO[t]) : [doCadastro];
+  // administrativo não tem horário no cadastro: só identifica o da noite
+  if (!turnos.includes("PN")) return [""];
+  return [turnos.length > 1 ? `PN ${HORARIO_TURNO.PN}` : HORARIO_TURNO.PN];
+}
+
 function gerarPdfEscala({ escala, dias, linhas }, res) {
   const colNome = 140, colCargo = 100, colHorario = 62, colDia = 20, colAssinatura = 190;
   // COREN: coluna extra só quando algum colaborador da escala tem COREN
@@ -181,7 +192,11 @@ function gerarPdfEscala({ escala, dias, linhas }, res) {
       doc.text(linha.colaborador.nome, x0 + 3, y + 3.5, { width: colNome - 6, ellipsis: true });
       doc.text(linha.colaborador.cargo, x0 + colNome + 2, y + 3.5, { width: colCargo - 4, ellipsis: true });
       if (temCoren) doc.text(linha.colaborador.coren || "", x0 + colNome + colCargo + 2, y + 3.5, { width: colCoren - 4, align: "center", ellipsis: true });
-      doc.text(r.horario || "", x0 + colIdent + 2, y + 3.5, { width: colHorario - 4, align: "center" });
+      const horarios = horariosDaLinha(r.horario, linha.dias);
+      if (horarios.length > 1) doc.fontSize(5.5);
+      horarios.forEach((t, i) => {
+        doc.text(t, x0 + colIdent + 2, y + (horarios.length > 1 ? 1.8 + i * 5.8 : 3.5), { width: colHorario - 4, align: "center", lineBreak: false });
+      });
 
       dias.forEach((dia, i) => {
         const wd = new Date(dia + "T00:00:00").getDay();

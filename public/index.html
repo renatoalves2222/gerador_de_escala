@@ -37,10 +37,9 @@ const REGIMES = {
   parcial4h:{label:"Parcial (4h/dia)",codigo:"EXP4",cor:rosa},
 };
 const REGIME_ORDEM = ["doze36Diurno","doze36Noturno","doze48Diurno","doze48Noturno","administrativo","parcial4h"];
-// códigos que podem ser postos à mão num dia (os mesmos do servidor)
-const CODIGOS_DIA = [["PD","Diurno 12x36",amber],["PN","Noturno 12x36",indigo],["PD48","Diurno 12x48",amber],["PN48","Noturno 12x48",indigo],
-  ["EXP","Administrativo",verde],["EXP4","Parcial 4h",rosa],["F","Folga",faint],["FE","Férias","#8B5CF6"],["FF","Folga em feriado","#B45309"]];
-const corDoCodigo = c => (CODIGOS_DIA.find(x=>x[0]===c)||[])[2]||faint;
+// só as cores: as siglas e os nomes vêm da legenda do servidor, a mesma do PDF
+const COR_CODIGO = {PD:amber,PD48:amber,PN:indigo,PN48:indigo,EXP:verde,EXP4:rosa,FE:"#8B5CF6",FF:"#B45309"};
+const corDoCodigo = c => COR_CODIGO[c]||faint;
 const precisaParidade = r => r==="doze36Diurno"||r==="doze36Noturno";
 const precisaCiclo = r => r==="doze48Diurno"||r==="doze48Noturno";
 const WEEKDAYS = ["DOM","SEG","TER","QUA","QUI","SEX","SÁB"];
@@ -753,14 +752,14 @@ function VisaoEscala({token,gestor,podeEditar}){
 
   return h("div",null, header, seletorPeriodos, linhaResponsavel, painel,
     podeEditarEsc() && modo==="grade" && h("p",{style:{fontSize:12,color:muted,margin:"0 0 8px"}}, editaDias?"Clique em um dia para mudar o plantão, a folga ou as férias.":"Clique em um dia para marcar FE ou FF. Para mudar plantões e folgas, peça autorização ao administrador."),
-    modo==="grade"?tabela:porDia, h(Legenda),
-    diaAberto && h(MudarDia,{...diaAberto,onFechar:()=>setDiaAberto(null),onGravar:codigo=>gravarDia(diaAberto.linha.alocacaoId,diaAberto.dia,codigo)}));
+    modo==="grade"?tabela:porDia, h(Legenda,{legenda:grade.legenda}),
+    diaAberto && h(MudarDia,{...diaAberto,legenda:grade.legenda,onFechar:()=>setDiaAberto(null),onGravar:codigo=>gravarDia(diaAberto.linha.alocacaoId,diaAberto.dia,codigo)}));
 }
 
 const textoManual = m => `Mudado manualmente${m.por?` por ${m.por}`:""}${m.em?` em ${new Date(m.em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})}`:""}. Pela escala seria ${m.automatico}.`;
 
 // Janela "Mudar dia": troca o código de um dia ou volta ao que a escala calcula.
-function MudarDia({linha,dia,code,onFechar,onGravar}){
+function MudarDia({linha,dia,code,legenda,onFechar,onGravar}){
   const [erro,setErro]=useState(null);
   const [salvando,setSalvando]=useState(false);
   const manual=linha.manuais[dia];
@@ -776,9 +775,9 @@ function MudarDia({linha,dia,code,onFechar,onGravar}){
       h("p",{style:{fontSize:13,color:muted,margin:"0 0 4px"}},linha.colaborador.nome),
       h("p",{style:{fontSize:12,color:muted,margin:"0 0 14px"}}, manual?textoManual(manual):`Está ${code}, calculado pela escala.`),
       h("div",{style:{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}},
-        CODIGOS_DIA.map(([c,rotulo,cor])=>h("button",{key:c,className:"btn","aria-pressed":c===code,disabled:salvando||c===code,onClick:()=>gravar(manual&&c===manual.automatico?null:c),
+        legenda.map(([c,rotulo])=>h("button",{key:c,className:"btn","aria-pressed":c===code,disabled:salvando||c===code,onClick:()=>gravar(manual&&c===manual.automatico?null:c),
           style:{padding:"10px 4px",borderRadius:6,border:`1px solid ${c===code?teal:line}`,background:c===code?teal+"12":panel,opacity:1}},
-          h("div",{style:{fontFamily:"monospace",fontWeight:700,color:c==="F"?ink:cor}},c),
+          h("div",{style:{fontFamily:"monospace",fontWeight:700,color:c==="F"?ink:corDoCodigo(c)}},c),
           h("div",{style:{fontSize:11,color:muted,marginTop:2}},rotulo)))
       ),
       erro && h("p",{role:"alert",style:{fontSize:13,color:danger,margin:"14px 0 0"}},erro),
@@ -789,8 +788,8 @@ function MudarDia({linha,dia,code,onFechar,onGravar}){
   );
 }
 
-function Legenda(){
-  const items=[{c:amber,l:"PD / PD48 — Diurno"},{c:indigo,l:"PN / PN48 — Noturno"},{c:verde,l:"EXP — Administrativo"},{c:rosa,l:"EXP4 — Parcial"},{c:faint,l:"F — Folga"},{c:"#8B5CF6",l:"FE — Férias"},{c:"#B45309",l:"FF — Folga em feriado"},{c:teal,l:"Sublinhado — dia mudado manualmente"}];
+function Legenda({legenda}){
+  const items=[...legenda.map(([c,nome])=>({c:corDoCodigo(c),l:`${c} = ${nome}`})),{c:teal,l:"Sublinhado = dia mudado manualmente"}];
   return h("div",{style:{marginTop:16,display:"flex",flexWrap:"wrap",gap:"8px 20px",fontSize:12,color:muted}},
     items.map(it=>h("div",{key:it.l,style:{display:"flex",alignItems:"center",gap:6}}, h("span",{style:{width:9,height:9,background:it.c,display:"inline-block",borderRadius:2}}), it.l))
   );

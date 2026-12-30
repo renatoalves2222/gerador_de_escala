@@ -6,7 +6,7 @@ const jwt = require("jsonwebtoken");
 const multer = require("multer");
 const { pool, initSchema } = require("./db");
 const { parsePlanilha } = require("./importer");
-const { CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, precisaConfiguracao, codigoDoDia, grupoNaEscala } = require("./regimes");
+const { CODIGOS_LIVRES, CODIGOS_DIA, LEGENDA, REGIMES, precisaConfiguracao, codigoDoDia, grupoNaEscala } = require("./regimes");
 const { gerarPdfEscala } = require("./pdf");
 
 const app = express();
@@ -491,7 +491,7 @@ async function montarGrade(escalaId) {
     })),
   }));
 
-  return { escala, dias, linhas };
+  return { escala, dias, linhas, legenda: LEGENDA };
 }
 
 app.get("/api/escalas/:id/grade", autenticar, ah(async (req, res) => {

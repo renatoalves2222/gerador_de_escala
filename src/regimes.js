@@ -114,6 +114,19 @@ function codigoDoDia(colaborador, dataISO, override) {
 // Marcações que todo gestor faz nos seus setores. Os demais códigos trocam o plantão
 // em si e exigem a autorização gestores.pode_editar_dias.
 const CODIGOS_LIVRES = ["FE", "FF"];
-const CODIGOS_DIA = [...Object.values(REGIMES).map((r) => r.codigo), "F", ...CODIGOS_LIVRES];
+// Legenda única: sai no PDF, na tela e na janela "Mudar dia". Nenhum dia pode receber
+// sigla fora dela, então as siglas nunca divergem do que a escala impressa explica.
+const LEGENDA = [
+  ["F", "FOLGA"],
+  ["FF", "FOLGA FERIADO"],
+  ["FE", "FÉRIAS"],
+  ["PD", "Período Diurno"],
+  ["PN", "Período Noturno"],
+  ["PD48", "Período Diurno 12x48"],
+  ["PN48", "Período Noturno 12x48"],
+  ["EXP", "Administrativo"],
+  ["EXP4", "Parcial"],
+];
+const CODIGOS_DIA = LEGENDA.map(([codigo]) => codigo);
 
-module.exports = { CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };
+module.exports = { LEGENDA, CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };

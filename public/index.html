@@ -462,6 +462,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
   const [inicio,setInicio]=useState(proximoDia21());
   const [setoresSel,setSetoresSel]=useState([]);
   const [nome,setNome]=useState("");
+  const [titulo,setTitulo]=useState(TITULO_PADRAO);
   const [responsavel,setResponsavel]=useState(gestor.nome||"");
   const [excluidos,setExcluidos]=useState({});
   const [erro,setErro]=useState(null);
@@ -501,7 +502,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
     if(setoresSel.length===0||faltas.length>0) return;
     setEnviando(true);
     try{
-      const data = await api("/api/escalas",token,{method:"POST",body:JSON.stringify({setores:setoresSel,inicio,nome,responsavel,excluidos:Object.keys(excluidos).filter(id=>excluidos[id])})});
+      const data = await api("/api/escalas",token,{method:"POST",body:JSON.stringify({setores:setoresSel,inicio,nome,titulo,responsavel,excluidos:Object.keys(excluidos).filter(id=>excluidos[id])})});
       setResultado(data); setExcluidos({});
       setTimeout(()=>onGerada(data.escala),900);
     }catch(e){ setErro(e.message); }
@@ -516,6 +517,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
       h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)})),
       h(Field,{label:"Nome da escala (opcional)"}, h(Input,{"aria-label":"Nome da escala",value:nome,maxLength:80,onChange:e=>setNome(e.target.value)}),
         h("p",{style:{fontSize:11,color:muted,margin:"4px 0 0"}},"Em branco, a escala fica com o nome do responsável.")),
+      h(Field,{label:"Título no PDF"}, h(Input,{"aria-label":"Título no PDF",value:titulo,maxLength:80,onChange:e=>setTitulo(e.target.value)})),
       h(Field,{label:setoresSel.length>1?`Setores (${setoresSel.length} — escala única)`:"Setor(es)"},
         h("div",{style:{display:"flex",flexDirection:"column",gap:6,maxHeight:260,overflowY:"auto"}},
           setoresProprios.map(st=>{
@@ -563,6 +565,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
 
 // ============================================================== VisaoEscala
 const nomeDaEsc = e => e.nome||e.responsavel; // sem nome próprio, a escala leva o do responsável
+const TITULO_PADRAO = "ESCALA DE TRABALHO DA EQUIPE APOIO"; // o mesmo de src/pdf.js
 const setoresDaEsc = e => e.setores&&e.setores.length?e.setores:[e.setor];
 function VisaoEscala({token,gestor,colaboradores,recarregar,podeEditar,escalaInicial}){
   const [setores,setSetores]=useState([]);
@@ -820,6 +823,7 @@ function VisaoEscala({token,gestor,colaboradores,recarregar,podeEditar,escalaIni
 function EditarEscala({token,grade,colaboradores,podeEditar,onFechar,onGravar}){
   const esc=grade.escala;
   const [nome,setNome]=useState(esc.nome||"");
+  const [titulo,setTitulo]=useState(esc.titulo||TITULO_PADRAO);
   const [responsavel,setResponsavel]=useState(esc.responsavel);
   const [mudou,setMudou]=useState({}); // id do colaborador -> marcado agora (só quem foi clicado)
   const [horarios,setHorarios]=useState({}); // id do colaborador -> horário digitado agora
@@ -859,7 +863,7 @@ function EditarEscala({token,grade,colaboradores,podeEditar,onFechar,onGravar}){
     const comDias=remover.filter(l=>Object.keys(l.manuais).length);
     if(remover.length&&!window.confirm(`Tirar da escala:\n${remover.map(l=>l.colaborador.nome).join("\n")}`+(comDias.length?`\n\nFérias e dias mudados à mão se perdem para: ${comDias.map(l=>l.colaborador.nome).join(", ")}.`:"")+"\n\nSalvar?")) return;
     setSalvando(true);
-    try{ await onGravar({nome,responsavel,incluir:incluir.map(c=>c.id),remover:remover.map(l=>l.alocacaoId),
+    try{ await onGravar({nome,titulo,responsavel,incluir:incluir.map(c=>c.id),remover:remover.map(l=>l.alocacaoId),
       horarios:Object.fromEntries(adms.filter(c=>horarioDe(c)!==horarioSalvo(c)).map(c=>[c.id,horarioDe(c)]))}); onFechar(); }
     catch(e2){ setErro(e2.message); setSalvando(false); }
   }
@@ -872,6 +876,8 @@ function EditarEscala({token,grade,colaboradores,podeEditar,onFechar,onGravar}){
       h("div",{style:{overflowY:"auto",padding:"0 20px",display:"flex",flexDirection:"column",gap:14}},
         h(Field,{label:"Nome da escala"}, h(Input,{"aria-label":"Nome da escala",autoFocus:true,value:nome,maxLength:80,placeholder:responsavel,onChange:e=>setNome(e.target.value)}),
           h("p",{style:{fontSize:12,color:muted,margin:"4px 0 0"}},"Aparece na tela e no PDF. Em branco, vale o nome do responsável.")),
+        h(Field,{label:"Título no PDF"}, h(Input,{"aria-label":"Título no PDF",value:titulo,maxLength:80,placeholder:TITULO_PADRAO,onChange:e=>setTitulo(e.target.value)}),
+          h("p",{style:{fontSize:12,color:muted,margin:"4px 0 0"}},"Fica na faixa cinza do cabeçalho. Se o nome da escala for igual, ele sai só na faixa.")),
         h(Field,{label:"Responsável pelo setor"}, h(Input,{"aria-label":"Responsável pelo setor",value:responsavel,onChange:e=>setResponsavel(e.target.value)})),
         !ocupados ? !erro && h(Carregando) : h(Field,{label:"Colaboradores na escala"},
           h("div",{style:{display:"flex",flexDirection:"column",gap:12}},

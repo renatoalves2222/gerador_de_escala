@@ -89,6 +89,8 @@ async function initSchema() {
   await pool.query("UPDATE escalas SET setores = ARRAY[setor] WHERE setores IS NULL");
   // nome próprio da escala (vazio = ela leva o nome do responsável)
   await pool.query("ALTER TABLE escalas ADD COLUMN IF NOT EXISTS nome text");
+  // título da faixa do PDF (vazio = "ESCALA DE TRABALHO DA EQUIPE APOIO")
+  await pool.query("ALTER TABLE escalas ADD COLUMN IF NOT EXISTS titulo text");
   // posição definida pelo gestor na exibição da escala (vazio = ordem padrão)
   await pool.query("ALTER TABLE alocacoes ADD COLUMN IF NOT EXISTS ordem integer");
   // Migração única: quem já tinha grupo sem referência passa a usar a escala

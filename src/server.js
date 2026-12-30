@@ -528,7 +528,7 @@ async function montarGrade(escalaId) {
   if (!escala) return null;
 
   const { rows: alocacoes } = await pool.query(
-    `SELECT a.id AS alocacao_id, a.ordem, c.* FROM alocacoes a JOIN colaboradores c ON c.id = a.colaborador_id WHERE a.escala_id = $1
+    `SELECT a.id AS alocacao_id, a.ordem AS ordem_exibicao, c.* FROM alocacoes a JOIN colaboradores c ON c.id = a.colaborador_id WHERE a.escala_id = $1
      ORDER BY c.setor, c.cargo, c.regime, c.nome`,
     [escala.id]
   );
@@ -551,7 +551,7 @@ async function montarGrade(escalaId) {
 
   const linhas = alocacoes.map((a) => ({
     alocacaoId: a.alocacao_id,
-    ordem: a.ordem,
+    ordem: a.ordem_exibicao, // não é a.ordem: no banco em uso, colaboradores tem uma coluna "ordem" antiga
     colaborador: {
       id: a.id, nome: a.nome, setor: a.setor, cargo: a.cargo, regime: a.regime, coren: a.coren || null,
       // par/ímpar relativo ao mês de início DESTA escala (inverte após mês de 31 dias)

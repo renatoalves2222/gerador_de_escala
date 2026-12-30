@@ -443,6 +443,18 @@ initSchema()
       );
       console.log("Admin inicial criado:", process.env.SEED_ADMIN_EMAIL);
     }
+    // lista (mascarada) dos administradores, para conferir qual e-mail usar no login
+    const { rows: adms } = await pool.query("SELECT email FROM gestores WHERE is_admin ORDER BY email");
+    const mascara = (e) => e.replace(/^(.{3})[^@]*/, "$1***");
+    console.log("Administradores (e-mail de login):", adms.map((a) => mascara(a.email)).join(", ") || "nenhum");
+    // redefinição de senha pelo próprio dono do sistema: ele cria no Railway as variáveis
+    // REDEFINIR_SENHA_EMAIL e REDEFINIR_SENHA; o servidor aplica ao iniciar e depois ele apaga as duas.
+    if (process.env.REDEFINIR_SENHA_EMAIL && process.env.REDEFINIR_SENHA) {
+      const email = process.env.REDEFINIR_SENHA_EMAIL.trim().toLowerCase();
+      const senha_hash = await bcrypt.hash(process.env.REDEFINIR_SENHA, 10);
+      const r = await pool.query("UPDATE gestores SET senha_hash = $1 WHERE email = $2", [senha_hash, email]);
+      console.log(r.rowCount ? `Senha redefinida para ${mascara(email)}. Apague as variáveis REDEFINIR_SENHA_EMAIL e REDEFINIR_SENHA no Railway.` : `Redefinição de senha: nenhum gestor com o e-mail ${mascara(email)}.`);
+    }
     app.listen(PORT, () => console.log(`API no ar na porta ${PORT}`));
   })
   .catch((e) => {

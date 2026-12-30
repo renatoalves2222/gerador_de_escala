@@ -9,6 +9,10 @@ const { migrarTerraFirme } = require("./migrar-terra-firme");
 
 const COLECOES = ["config", "colaboradores", "ocorrencias", "trocas"];
 const UNIDADES = { TERRA_FIRME: "UPA Terra Firme", JURUNAS: "UPA Jurunas" };
+// 30/12/2026: a Terra Firme voltou para a tela anterior (login por e-mail, endereço principal).
+// O sistema novo atende só as unidades abaixo. Os dados da Terra Firme no sistema novo
+// ficam guardados no banco, sem alteração; para religar, basta incluir "TERRA_FIRME" aqui.
+const NO_SISTEMA_NOVO = ["JURUNAS"];
 // super = todas as unidades e tudo (inclusive usuários de qualquer unidade)
 // admin = administrador das SUAS unidades (lança, configura e cuida dos usuários delas)
 // gestor = lança e altera nas suas unidades · consulta = só vê as suas unidades
@@ -59,6 +63,13 @@ async function initCde() {
   }
   // cópia única dos dados da Terra Firme (tabelas antigas continuam intactas)
   try { await migrarTerraFirme(); } catch (e) { console.error("Migração Terra Firme falhou (dados antigos intactos):", e); }
+  // relatório (só leitura) do que foi lançado na Terra Firme pelo sistema novo, que a tela anterior não mostra
+  try {
+    const { rows } = await pool.query(
+      `SELECT colecao, count(*)::int AS n, max(atualizado_em) AS ultimo FROM cde_docs
+       WHERE unidade = 'TERRA_FIRME' AND coalesce(atualizado_por, '') <> 'migração' GROUP BY colecao ORDER BY colecao`);
+    console.log("Terra Firme no sistema novo (fora da cópia de 01/12):", rows.length ? rows.map((r) => `${r.colecao}=${r.n} (último ${new Date(r.ultimo).toISOString()})`).join(", ") : "nada lançado");
+  } catch (e) { console.error("Relatório Terra Firme no sistema novo falhou:", e.message); }
 }
 
 const soDigitos = (s) => String(s || "").replace(/\D/g, "");
@@ -71,15 +82,15 @@ function cpfValido(cpf) {
 
 function registrarCde(app, { ah, JWT_SECRET }) {
   const pagina = path.join(__dirname, "..", "public", "escala.html");
-  const antiga = path.join(__dirname, "..", "public", "antigo.html");
-  app.get(["/", "/jurunas", "/jurunas/", "/terra-firme", "/terra-firme/"], (req, res) => res.sendFile(pagina));
-  app.get(["/antigo", "/antigo/"], (req, res) => res.sendFile(antiga));
+  const anterior = path.join(__dirname, "..", "public", "index.html"); // tela da Terra Firme de antes de 01/12
+  app.get(["/jurunas", "/jurunas/"], (req, res) => res.sendFile(pagina));
+  app.get(["/", "/terra-firme", "/terra-firme/", "/antigo", "/antigo/"], (req, res) => res.sendFile(anterior));
 
   const assinar = (u, unidade) => jwt.sign({ tipo: "cde", id: u.id, nome: u.nome, unidade, legado: !!u.legado }, JWT_SECRET, { expiresIn: "12h" });
   // acesso antigo por e-mail: administrador do gerador = super usuário; os demais, gestores da própria unidade
   const legadoParaUsuario = (g) => ({ id: g.id, nome: g.nome, perfil: g.is_admin ? "super" : "gestor", unidades: g.is_admin ? Object.keys(UNIDADES) : [g.unidade || "TERRA_FIRME"], trocar_senha: false, legado: true });
 
-  const unidadesDo = (u) => (u.perfil === "super" ? Object.keys(UNIDADES) : (u.unidades || []).filter((x) => UNIDADES[x]));
+  const unidadesDo = (u) => (u.perfil === "super" ? Object.keys(UNIDADES) : (u.unidades || [])).filter((x) => UNIDADES[x] && NO_SISTEMA_NOVO.includes(x));
   // A cada acesso confere no banco: usuário ativo, perfil e unidades atuais (o que
   // o administrador mudar vale na hora, sem esperar o login expirar).
   async function autenticar(req, res, next) {
@@ -139,6 +150,7 @@ function registrarCde(app, { ah, JWT_SECRET }) {
     if (!unidades.length) return res.status(403).json({ erro: "Seu usuário não está ligado a nenhuma unidade. Fale com o administrador." });
     const unidade = b.unidade || (unidades.length === 1 ? unidades[0] : null);
     if (!unidade) return res.status(400).json({ erro: "Escolha a unidade." });
+    if (UNIDADES[unidade] && !NO_SISTEMA_NOVO.includes(unidade)) return res.status(403).json({ erro: `A ${UNIDADES[unidade]} voltou para a tela anterior: entre pelo endereço principal do sistema, com o seu e-mail.` });
     if (!unidades.includes(unidade)) return res.status(403).json({ erro: `Seu usuário não tem acesso à ${UNIDADES[unidade] || "unidade escolhida"}.` });
     if (!u.legado) await pool.query("UPDATE cde_usuarios SET ultimo_acesso = now() WHERE id = $1", [u.id]);
     res.json({ token: assinar({ ...u, unidades }, unidade), trocarSenha: !!u.trocar_senha, legado: !!u.legado });

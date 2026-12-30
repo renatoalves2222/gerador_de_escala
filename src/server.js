@@ -8,6 +8,7 @@ const { pool, initSchema } = require("./db");
 const { parsePlanilha } = require("./importer");
 const { CODIGOS_LIVRES, CODIGOS_DIA, LEGENDA, REGIMES, REGIMES_FORA_DE_USO, precisaConfiguracao, codigoDoDia, grupoNaEscala } = require("./regimes");
 const { gerarPdfEscala } = require("./pdf");
+const { montarBlocos, herdarOrdem } = require("./ordem");
 
 const app = express();
 app.use(cors());
@@ -430,6 +431,7 @@ app.post("/api/escalas", autenticar, ah(async (req, res) => {
   const setoresIncluidos = listaSetores.filter((s) => incluidos.some((c) => c.setor === s));
   const setorU = setoresIncluidos.join(" / "); // rótulo usado na tela e no PDF
 
+  let nova;
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -442,13 +444,64 @@ app.post("/api/escalas", autenticar, ah(async (req, res) => {
       await client.query("INSERT INTO alocacoes (escala_id, colaborador_id) VALUES ($1,$2)", [escala.id, c.id]);
     }
     await client.query("COMMIT");
-    res.status(201).json({ escala, incluidos: incluidos.length, pendentesConfiguracao });
+    nova = escala;
   } catch (e) {
     await client.query("ROLLBACK");
     throw e;
   } finally {
     client.release();
   }
+  // a escala já está gravada: se a ordem não puder ser repetida, ela só sai na ordem padrão
+  await repetirOrdemAnterior(nova).catch((e) => console.error("Ordem da escala anterior:", e));
+  res.status(201).json({ escala: nova, incluidos: incluidos.length, pendentesConfiguracao });
+}));
+
+async function gravarOrdem(alocacaoIds) {
+  await pool.query(
+    "UPDATE alocacoes a SET ordem = u.pos FROM unnest($1::uuid[]) WITH ORDINALITY AS u(id, pos) WHERE a.id = u.id",
+    [alocacaoIds]
+  );
+}
+
+// a escala nova repete, em cada setor, a ordem de exibição da escala anterior dele
+async function repetirOrdemAnterior(escala) {
+  const { rows } = await pool.query(
+    `SELECT e.id, e.setores, x.ordenada FROM escalas e,
+            LATERAL (SELECT EXISTS (SELECT 1 FROM alocacoes a WHERE a.escala_id = e.id AND a.ordem IS NOT NULL) AS ordenada) x
+      WHERE e.id <> $1 AND e.setores && $2 AND e.inicio <= $3
+      ORDER BY e.inicio DESC, x.ordenada DESC, e.criado_em DESC`,
+    [escala.id, escala.setores, escala.inicio]
+  );
+  const fontes = {}, grades = {};
+  for (const setor of escala.setores) {
+    const anterior = rows.find((e) => e.setores.includes(setor));
+    if (!anterior || !anterior.ordenada) continue;
+    grades[anterior.id] = grades[anterior.id] || await montarGrade(anterior.id);
+    fontes[setor] = { id: anterior.id, blocos: grades[anterior.id].blocos };
+  }
+  if (!Object.keys(fontes).length) return;
+  await gravarOrdem(herdarOrdem((await montarGrade(escala.id)).blocos, fontes));
+}
+
+// ordem de exibição: { alocacoes: [ids na ordem desejada] } ou { alocacoes: null } para voltar à padrão.
+// Qualquer usuário responsável pelos setores da escala pode definir; vale para todos que a abrirem e para o PDF.
+app.put("/api/escalas/:id/ordem", autenticar, ah(async (req, res) => {
+  const { rows } = await pool.query("SELECT setor, setores FROM escalas WHERE id = $1", [req.params.id]);
+  if (!rows[0]) return res.status(404).json({ erro: "Escala não encontrada." });
+  if (!podeEditarEscala(req.gestor, rows[0])) return res.status(403).json({ erro: "Você não é responsável por este setor." });
+  const ids = (req.body || {}).alocacoes;
+  if (ids === null) {
+    await pool.query("UPDATE alocacoes SET ordem = NULL WHERE escala_id = $1", [req.params.id]);
+    return res.status(204).end();
+  }
+  if (!Array.isArray(ids)) return res.status(400).json({ erro: "Informe a ordem dos colaboradores." });
+  const { rows: alocs } = await pool.query("SELECT id FROM alocacoes WHERE escala_id = $1", [req.params.id]);
+  const enviados = new Set(ids);
+  if (ids.length !== alocs.length || !alocs.every((a) => enviados.has(a.id))) {
+    return res.status(409).json({ erro: "A lista de colaboradores desta escala mudou. Abra a escala de novo e refaça a ordem." });
+  }
+  await gravarOrdem(ids);
+  res.status(204).end();
 }));
 
 app.get("/api/escalas", autenticar, ah(async (req, res) => {
@@ -475,7 +528,7 @@ async function montarGrade(escalaId) {
   if (!escala) return null;
 
   const { rows: alocacoes } = await pool.query(
-    `SELECT a.id AS alocacao_id, c.* FROM alocacoes a JOIN colaboradores c ON c.id = a.colaborador_id WHERE a.escala_id = $1
+    `SELECT a.id AS alocacao_id, a.ordem, c.* FROM alocacoes a JOIN colaboradores c ON c.id = a.colaborador_id WHERE a.escala_id = $1
      ORDER BY c.setor, c.cargo, c.regime, c.nome`,
     [escala.id]
   );
@@ -498,6 +551,7 @@ async function montarGrade(escalaId) {
 
   const linhas = alocacoes.map((a) => ({
     alocacaoId: a.alocacao_id,
+    ordem: a.ordem,
     colaborador: {
       id: a.id, nome: a.nome, setor: a.setor, cargo: a.cargo, regime: a.regime, coren: a.coren || null,
       // par/ímpar relativo ao mês de início DESTA escala (inverte após mês de 31 dias)
@@ -511,13 +565,16 @@ async function montarGrade(escalaId) {
     })),
   }));
 
-  return { escala, dias, linhas, legenda: LEGENDA };
+  const blocos = montarBlocos(linhas);
+  const ordemDefinida = linhas.some((l) => l.ordem !== null);
+  return { escala, dias, linhas: ordemDefinida ? blocos.flatMap((b) => b.linhas) : linhas, blocos, ordemDefinida, legenda: LEGENDA };
 }
 
 app.get("/api/escalas/:id/grade", autenticar, ah(async (req, res) => {
   const grade = await montarGrade(req.params.id);
   if (!grade) return res.status(404).json({ erro: "Escala não encontrada." });
-  res.json(grade);
+  // para a tela "Ordem de exibição" bastam os blocos com os ids: os dados das pessoas já vão em linhas
+  res.json({ ...grade, blocos: grade.blocos.map((b) => ({ titulo: b.titulo, cargo: b.cargo, alocacoes: b.linhas.map((l) => l.alocacaoId) })) });
 }));
 
 app.get("/api/escalas/:id/pdf", autenticar, ah(async (req, res) => {

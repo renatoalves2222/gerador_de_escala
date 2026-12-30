@@ -85,6 +85,8 @@ async function initSchema() {
   // escalas.setores guarda a lista. Escalas antigas = lista com um setor só.
   await pool.query("ALTER TABLE escalas ADD COLUMN IF NOT EXISTS setores text[]");
   await pool.query("UPDATE escalas SET setores = ARRAY[setor] WHERE setores IS NULL");
+  // posição definida pelo gestor na exibição da escala (vazio = ordem padrão)
+  await pool.query("ALTER TABLE alocacoes ADD COLUMN IF NOT EXISTS ordem integer");
   // Migração única: quem já tinha grupo sem referência passa a usar a escala
   // mais recente em que foi alocado (a que o gestor conferiu); sem escala,
   // usa o ciclo vigente. Assim a última escala gerada continua igual.

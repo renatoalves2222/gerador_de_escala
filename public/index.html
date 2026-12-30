@@ -558,6 +558,7 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   const [modo,setModo]=useState("grade"); // grade | dia
   const [exportando,setExportando]=useState(false);
   const [diaAberto,setDiaAberto]=useState(null); // {linha,dia,code} na janela "Mudar dia"
+  const [ordenando,setOrdenando]=useState(false);
   const [painelFerias,setPainelFerias]=useState(false);
   const [ferias,setFerias]=useState({alocacaoId:"",inicio:"",fim:""});
   const [salvandoFerias,setSalvandoFerias]=useState(false);
@@ -596,6 +597,10 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   }
   async function gravarDias(alocacaoId,dias){
     await api(`/api/alocacoes/${alocacaoId}/dias`,token,{method:"PUT",body:JSON.stringify({dias})});
+    setGrade(await api(`/api/escalas/${escalaId}/grade`,token));
+  }
+  async function gravarOrdem(alocacoes){
+    await api(`/api/escalas/${escalaId}/ordem`,token,{method:"PUT",body:JSON.stringify({alocacoes})});
     setGrade(await api(`/api/escalas/${escalaId}/grade`,token));
   }
   function clicarDia(linha,dia,code){
@@ -684,6 +689,7 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
         h("button",{className:"btn",onClick:()=>setModo("dia"),style:{fontSize:12,padding:"6px 10px",background:modo==="dia"?teal:panel,color:modo==="dia"?"#fff":muted}},"Por dia")
       ),
       h(Button,{onClick:exportarPdf,disabled:exportando,style:{padding:"4px 10px",fontSize:12}}, exportando?h(Spinner):null," Exportar PDF"),
+      podeEditarEsc() && h(Button,{onClick:()=>setOrdenando(true),style:{padding:"4px 10px",fontSize:12}}, "↕ Ordem de exibição"),
             podeEditarEsc() && h(Button,{onClick:abrirPainelFerias,style:{padding:"4px 10px",fontSize:12,color:"#8B5CF6",borderColor:painelFerias?"#8B5CF6":line}}, "🏖 Lançar férias"),
       podeEditarEsc() && h(Button,{onClick:excluirEscala,disabled:excluindo,style:{color:danger,borderColor:line,padding:"4px 10px",fontSize:12}}, excluindo?h(Spinner):null," Excluir esta escala")
     )
@@ -776,7 +782,51 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   return h("div",null, header, seletorPeriodos, linhaResponsavel, painel,
     podeEditarEsc() && modo==="grade" && h("p",{style:{fontSize:12,color:muted,margin:"0 0 8px"}}, `Clique em um dia para escolher a sigla: ${grade.legenda.map(([c])=>c).join(", ")}.`),
     modo==="grade"?tabela:porDia, h(Legenda,{legenda:grade.legenda}),
+    ordenando && h(OrdemExibicao,{grade,onFechar:()=>setOrdenando(false),onGravar:gravarOrdem}),
     diaAberto && h(MudarDia,{...diaAberto,editaDias,legenda:grade.legenda,onFechar:()=>setDiaAberto(null),diasEscala:grade.dias,onGravar:codigo=>gravarDia(diaAberto.linha.alocacaoId,diaAberto.dia,codigo),onGravarDias:dias=>gravarDias(diaAberto.linha.alocacaoId,dias)}));
+}
+
+// Janela "Ordem de exibição": ordem dos blocos (as faixas cinza do PDF) e das pessoas dentro de cada um.
+function OrdemExibicao({grade,onFechar,onGravar}){
+  const [blocos,setBlocos]=useState(grade.blocos);
+  const [erro,setErro]=useState(null);
+  const [salvando,setSalvando]=useState(false);
+  const nomes=Object.fromEntries(grade.linhas.map(l=>[l.alocacaoId,l.colaborador.nome]));
+  useEffect(()=>{ const tecla=e=>{ if(e.key==="Escape") onFechar(); }; window.addEventListener("keydown",tecla); return ()=>window.removeEventListener("keydown",tecla); },[]);
+  const mover=(lista,de,para)=>{ const l=[...lista]; l.splice(para,0,l.splice(de,1)[0]); return l; };
+  const moverBloco=(de,para)=>setBlocos(bs=>mover(bs,de,para));
+  const moverPessoa=(b,de,para)=>setBlocos(bs=>bs.map((x,i)=>i===b?{...x,alocacoes:mover(x.alocacoes,de,para)}:x));
+  async function gravar(alocacoes){
+    setErro(null); setSalvando(true);
+    try{ await onGravar(alocacoes); onFechar(); }
+    catch(e){ setErro(e.message); setSalvando(false); }
+  }
+  // posição (vai direto para qualquer lugar da lista) e setas (uma casa por vez)
+  const controles=(nome,i,total,ir)=>total>1 && h("div",{style:{display:"flex",gap:4,flexShrink:0}},
+    h("select",{"aria-label":`Posição de ${nome}`,value:i,onChange:e=>ir(Number(e.target.value)),style:{border:`1px solid ${line}`,borderRadius:6,padding:"4px 2px",fontSize:13,background:panel}},
+      Array.from({length:total},(_,n)=>h("option",{key:n,value:n},`${n+1}º`))),
+    [["↑","Subir",i-1],["↓","Descer",i+1]].map(([s,t,para])=>h("button",{key:t,className:"btn","aria-label":`${t} ${nome}`,disabled:para<0||para>=total,onClick:()=>ir(para),
+      style:{width:32,height:32,borderRadius:6,border:`1px solid ${line}`,background:panel,color:teal,fontWeight:700}},s)));
+  return h("div",{style:{position:"fixed",inset:0,background:"rgba(22,35,43,.45)",zIndex:50,padding:16,display:"flex"}},
+    h("div",{role:"dialog","aria-modal":true,"aria-label":"Ordem de exibição",style:{background:panel,borderRadius:8,width:"100%",maxWidth:560,margin:"auto",maxHeight:"100%",display:"flex",flexDirection:"column"}},
+      h("div",{style:{padding:"20px 20px 12px"}},
+        h("h2",{style:{fontSize:16,fontWeight:600,margin:"0 0 4px"}},"Ordem de exibição"),
+        h("p",{style:{fontSize:13,color:muted,margin:0}},"Use as setas ou escolha a posição. A ordem vale na tela e no PDF, para todos os usuários, e se repete nas próximas escalas geradas.")),
+      h("div",{style:{overflowY:"auto",padding:"0 20px",display:"flex",flexDirection:"column",gap:12}},
+        blocos.map((b,bi)=>h("div",{key:b.alocacoes.slice().sort()[0],style:{border:`1px solid ${line}`,borderRadius:8,flexShrink:0}},
+          h("div",{style:{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",background:"#EDEFEE",borderRadius:"8px 8px 0 0"}},
+            h("div",{style:{flex:1,minWidth:0,fontSize:13,fontWeight:600}},b.titulo, h("div",{style:{fontSize:11,fontWeight:400,color:muted}},b.cargo)),
+            controles(`grupo ${b.titulo}, ${b.cargo}`,bi,blocos.length,para=>moverBloco(bi,para))),
+          b.alocacoes.map((id,i)=>h("div",{key:id,style:{display:"flex",alignItems:"center",gap:8,padding:"6px 10px",borderTop:`1px solid ${line}`}},
+            h("span",{style:{flex:1,minWidth:0,fontSize:13}},nomes[id]),
+            controles(nomes[id],i,b.alocacoes.length,para=>moverPessoa(bi,i,para))))))),
+      h("div",{style:{padding:"12px 20px 20px"}},
+        erro && h("p",{role:"alert",style:{fontSize:13,color:danger,margin:"0 0 10px"}},erro),
+        h("div",{style:{display:"flex",justifyContent:"flex-end",flexWrap:"wrap",gap:8}},
+          grade.ordemDefinida && h(Button,{onClick:()=>gravar(null),disabled:salvando},"Voltar à ordem padrão"),
+          h(Button,{onClick:onFechar},"Cancelar"),
+          h(Button,{primary:true,onClick:()=>gravar(blocos.flatMap(b=>b.alocacoes)),disabled:salvando},salvando?"Salvando…":"Salvar ordem"))))
+  );
 }
 
 const textoManual = m => `Mudado manualmente${m.por?` por ${m.por}`:""}${m.em?` em ${new Date(m.em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})}`:""}. Pela escala seria ${m.automatico}.`;

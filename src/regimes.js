@@ -5,10 +5,11 @@
 const REGIMES = {
   doze36Diurno: { label: "12x36 Diurno", tipo: "paridade", horario: "07:00–19:00", codigo: "PD" },
   doze36Noturno: { label: "12x36 Noturno", tipo: "paridade", horario: "19:00–07:00", codigo: "PN" },
-  doze48Diurno: { label: "12x48 Diurno", tipo: "ciclo48", horario: "07:00–19:00", codigo: "PD48" },
-  doze48Noturno: { label: "12x48 Noturno", tipo: "ciclo48", horario: "19:00–07:00", codigo: "PN48" },
-  administrativo: { label: "Administrativo (40h)", tipo: "semanal", codigo: "EXP" },
-  parcial4h: { label: "Parcial (4h/dia)", tipo: "semanal", codigo: "EXP4" },
+  doze48Diurno: { label: "12x48 Diurno", tipo: "ciclo48", horario: "07:00–19:00", codigo: "PD" },
+  doze48Noturno: { label: "12x48 Noturno", tipo: "ciclo48", horario: "19:00–07:00", codigo: "PN" },
+  administrativo: { label: "Administrativo (40h)", tipo: "semanal", codigo: "PD" },
+  // não é mais oferecido (decisão do Renato, 30/12/2026); fica só para quem já está cadastrado assim
+  parcial4h: { label: "Parcial (4h/dia)", tipo: "semanal", codigo: "PD" },
 };
 
 function mapRegime(horarioTexto) {
@@ -87,9 +88,12 @@ function grupoRelativo(grupo, refOrigemISO, refDestinoISO) {
   return grupoNaEscala({ grupo, grupo_ref: refOrigemISO }, refDestinoISO);
 }
 
-// codigoDoDia: retorna o código (PD/PN/EXP/F/...) de um colaborador numa data específica.
+// siglas que deixaram de existir e podem estar gravadas em dias mudados à mão
+const SIGLA_ANTIGA = { PD48: "PD", PN48: "PN", EXP: "PD", EXP4: "PD" };
+
+// codigoDoDia: retorna o código (PD/PN/F/...) de um colaborador numa data específica.
 function codigoDoDia(colaborador, dataISO, override) {
-  if (override) return override;
+  if (override) return SIGLA_ANTIGA[override] || override;
   const r = REGIMES[colaborador.regime];
   if (!r) return "F";
   const data = isoParaData(dataISO);
@@ -114,6 +118,18 @@ function codigoDoDia(colaborador, dataISO, override) {
 // Marcações que todo gestor faz nos seus setores. Os demais códigos trocam o plantão
 // em si e exigem a autorização gestores.pode_editar_dias.
 const CODIGOS_LIVRES = ["FE", "FF"];
-const CODIGOS_DIA = [...Object.values(REGIMES).map((r) => r.codigo), "F", ...CODIGOS_LIVRES];
+// As 5 siglas das escalas assinadas (FO.UPATF.DP.001), por decisão do Renato.
+// Legenda única: sai no PDF, na tela e na janela "Mudar dia". Nenhum dia pode receber
+// sigla fora dela, então as siglas nunca divergem do que a escala impressa explica.
+const LEGENDA = [
+  ["F", "FOLGA"],
+  ["FF", "FOLGA FERIADO"],
+  ["FE", "FÉRIAS"],
+  ["PD", "Período Diurno"],
+  ["PN", "Período Noturno"],
+];
+const CODIGOS_DIA = LEGENDA.map(([codigo]) => codigo);
 
-module.exports = { CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };
+const REGIMES_FORA_DE_USO = ["parcial4h"];
+
+module.exports = { REGIMES_FORA_DE_USO, LEGENDA, CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, mapRegime, precisaConfiguracao, codigoDoDia, grupoNaEscala, grupoRelativo, inicioDoCiclo };

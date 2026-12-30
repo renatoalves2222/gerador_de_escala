@@ -1,6 +1,6 @@
 const PDFDocument = require("pdfkit");
 const path = require("path");
-const { REGIMES } = require("./regimes");
+const { REGIMES, LEGENDA } = require("./regimes");
 
 const ASSETS = path.join(__dirname, "..", "assets");
 const LOGO_BELEM = path.join(ASSETS, "image3.png");
@@ -202,10 +202,7 @@ function gerarPdfEscala({ escala, dias, linhas }, res) {
   y += 10;
   doc.font("Helvetica-Bold").fontSize(7).text("Legenda:", x0, y);
   y += 10;
-  const legendaTexto = [
-    "F = FOLGA", "FF = FOLGA FERIADO", "FE = FÉRIAS",
-    "PD = Período Diurno   PN = Período Noturno   PD48/PN48 = 12x48   EXP = Administrativo   EXP4 = Parcial",
-  ];
+  const legendaTexto = LEGENDA.map(([codigo, nome]) => `${codigo} = ${nome}`);
   doc.font("Helvetica").fontSize(6.5);
   legendaTexto.forEach((linha) => { doc.text(linha, x0, y); y += 8; });
 

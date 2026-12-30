@@ -6,7 +6,7 @@ const jwt = require("jsonwebtoken");
 const multer = require("multer");
 const { pool, initSchema } = require("./db");
 const { parsePlanilha } = require("./importer");
-const { CODIGOS_LIVRES, CODIGOS_DIA, REGIMES, precisaConfiguracao, codigoDoDia, grupoNaEscala } = require("./regimes");
+const { CODIGOS_LIVRES, CODIGOS_DIA, LEGENDA, REGIMES, REGIMES_FORA_DE_USO, precisaConfiguracao, codigoDoDia, grupoNaEscala } = require("./regimes");
 const { gerarPdfEscala } = require("./pdf");
 
 const app = express();
@@ -240,7 +240,7 @@ app.post("/api/colaboradores", autenticar, ah(async (req, res) => {
   if (!nome || !setor || !cargo || !regime) return res.status(400).json({ erro: "Nome, setor, cargo e regime são obrigatórios." });
   const setorU = setor.toUpperCase();
   if (!podeEditarSetor(req.gestor, setorU)) return res.status(403).json({ erro: `Você não é responsável por ${setorU}.` });
-  if (!REGIMES[regime]) return res.status(400).json({ erro: "Regime inválido." });
+  if (!Object.hasOwn(REGIMES, regime) || REGIMES_FORA_DE_USO.includes(regime)) return res.status(400).json({ erro: "Regime inválido." });
   const { rows } = await pool.query(
     `INSERT INTO colaboradores (nome, setor, cargo, regime, grupo, grupo_ref, ciclo_inicio, coren, situacao)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'A') RETURNING *`,
@@ -270,6 +270,7 @@ app.patch("/api/colaboradores/:id", autenticar, ah(async (req, res) => {
     req.body[campo] = v;
   }
   if (req.body.regime !== undefined && !Object.hasOwn(REGIMES, req.body.regime)) return res.status(400).json({ erro: "Regime inválido." });
+  if (req.body.regime !== atual.regime && REGIMES_FORA_DE_USO.includes(req.body.regime)) return res.status(400).json({ erro: "Este regime não é mais usado." });
   if (req.body.situacao !== undefined && !["A", "inativo"].includes(req.body.situacao)) return res.status(400).json({ erro: "Situação inválida." });
   if (req.body.ciclo_inicio === "") req.body.ciclo_inicio = null;
   // a chapa liga a pessoa à planilha do RH: não pode repetir nem ser apagada
@@ -491,7 +492,7 @@ async function montarGrade(escalaId) {
     })),
   }));
 
-  return { escala, dias, linhas };
+  return { escala, dias, linhas, legenda: LEGENDA };
 }
 
 app.get("/api/escalas/:id/grade", autenticar, ah(async (req, res) => {
@@ -571,6 +572,8 @@ initSchema()
     const { rows: adms } = await pool.query("SELECT email FROM gestores WHERE is_admin ORDER BY email");
     const mascara = (e) => e.replace(/^(.{3})[^@]*/, "$1***");
     console.log("Administradores (e-mail de login):", adms.map((a) => mascara(a.email)).join(", ") || "nenhum");
+    const { rows: fora } = await pool.query("SELECT count(*)::int AS n, count(*) FILTER (WHERE situacao = 'A')::int AS ativos FROM colaboradores WHERE regime = ANY($1)", [REGIMES_FORA_DE_USO]);
+    console.log(`Colaboradores em regime fora de uso (parcial): ${fora[0].n}, ativos: ${fora[0].ativos}`);
     // redefinição de senha pelo próprio dono do sistema: ele cria no Railway as variáveis
     // REDEFINIR_SENHA_EMAIL e REDEFINIR_SENHA; o servidor aplica ao iniciar e depois ele apaga as duas.
     if (process.env.REDEFINIR_SENHA_EMAIL && process.env.REDEFINIR_SENHA) {

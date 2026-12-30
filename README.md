@@ -42,6 +42,8 @@ O banco Postgres já está provisionado no Railway, no projeto **escala-upa-dagu
   por `Chapa`, então reenviar o arquivo atualiza quem já existe sem duplicar
 - `POST /api/escalas` `{setor, inicio, responsavel, excluidos:[]}` → gera a escala do ciclo
 - `GET  /api/escalas/:id/grade` → grade pronta (dias × colaboradores × código)
+- `PUT  /api/escalas/:id/ordem` `{alocacoes:[ids]}` (ou `null` para a ordem padrão) → ordem de exibição na tela e no PDF;
+  a próxima escala do setor repete a ordem da anterior (`src/ordem.js`)
 - `PUT  /api/alocacoes/:id/dias` `{dias: {"YYYY-MM-DD": codigo|null}}` → muda vários dias de uma vez, com as mesmas permissões do `override`
 - `PUT  /api/alocacoes/:id/override` `{dia, codigo}` → muda um dia da escala gerada (`codigo: null` volta ao
   automático). FE/FF: qualquer gestor do setor. Demais códigos (PD, PN, F): administrador ou usuário com

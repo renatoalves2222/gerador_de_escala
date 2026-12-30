@@ -16,20 +16,6 @@ const COR_CINZA_GRUPO = "#D9D9D9";
 const COR_CINZA_CLARO = "#F2F2F2";
 const COR_BORDA = "#000000";
 
-const REGIME_TITULO = {
-  administrativo: "ADMINISTRATIVO",
-  parcial4h: "PARCIAL",
-};
-function tituloGrupo(regime, grupo) {
-  if (regime === "doze36Diurno") return grupo === "par" ? "DIURNO PAR" : "DIURNO ÍMPAR";
-  if (regime === "doze36Noturno") return grupo === "par" ? "NOTURNO PAR" : "NOTURNO ÍMPAR";
-  if (regime === "doze48Diurno") return "DIURNO 12x48";
-  if (regime === "doze48Noturno") return "NOTURNO 12x48";
-  return REGIME_TITULO[regime] || regime;
-}
-const REGIME_ORDEM = ["doze36Diurno","doze36Noturno","doze48Diurno","doze48Noturno","administrativo","parcial4h"];
-const GRUPO_ORDEM = ["par", "impar"];
-
 function fmtBR(iso) { const [y,m,d] = iso.split("-"); return `${d}/${m}/${y}`; }
 
 // Horários impressos na linha: o do cadastro, mais o do outro turno quando algum dia foi mudado
@@ -43,7 +29,7 @@ function horariosDaLinha(doCadastro, codigos) {
   return [turnos.length > 1 ? `PN ${HORARIO_TURNO.PN}` : HORARIO_TURNO.PN];
 }
 
-function gerarPdfEscala({ escala, dias, linhas }, res) {
+function gerarPdfEscala({ escala, dias, linhas, blocos }, res) {
   const colNome = 140, colCargo = 100, colHorario = 62, colDia = 20, colAssinatura = 190;
   // COREN: coluna extra só quando algum colaborador da escala tem COREN
   // (escalas assistenciais). Escalas de apoio continuam com o layout original.
@@ -56,28 +42,9 @@ function gerarPdfEscala({ escala, dias, linhas }, res) {
   const margin = 24;
   const pageWidth = larguraTabela + margin * 2;
 
-  // agrupa por setor (quando a escala junta vários), cargo, depois regime+grupo (par/ímpar)
-  const setoresLinhas = [...new Set(linhas.map((l) => l.colaborador.setor || ""))];
-  const multiSetor = setoresLinhas.length > 1;
-  let totalLinhasComGrupo = 0;
-  const grupos = [];
-  setoresLinhas.forEach((setorL) => {
-  const linhasSetor = linhas.filter((l) => (l.colaborador.setor || "") === setorL);
-  const cargos = [...new Set(linhasSetor.map((l) => l.colaborador.cargo))];
-  cargos.forEach((cargo) => {
-    REGIME_ORDEM.forEach((regime) => {
-      const precisaSplitParImpar = regime === "doze36Diurno" || regime === "doze36Noturno";
-      const subgrupos = precisaSplitParImpar ? GRUPO_ORDEM : [null];
-      subgrupos.forEach((grupo) => {
-        const doGrupo = linhasSetor.filter((l) => l.colaborador.cargo === cargo && l.colaborador.regime === regime && (grupo === null || l.colaborador.grupo === grupo));
-        if (doGrupo.length === 0) return;
-        const titulo = (multiSetor ? `${setorL} — ` : "") + tituloGrupo(regime, grupo);
-        grupos.push({ cargo, regime, grupo, titulo, linhas: doGrupo });
-        totalLinhasComGrupo += 1 + doGrupo.length; // 1 = linha do cabeçalho do grupo
-      });
-    });
-  });
-  });
+  // blocos já na ordem de exibição da escala (src/ordem.js), a mesma da tela
+  const multiSetor = new Set(linhas.map((l) => l.colaborador.setor || "")).size > 1;
+  const totalLinhasComGrupo = blocos.reduce((n, b) => n + 1 + b.linhas.length, 0); // 1 = faixa de título do bloco
 
   const alturaTopo = 96;
   const alturaFaixa = 16;
@@ -183,7 +150,7 @@ function gerarPdfEscala({ escala, dias, linhas }, res) {
   y += alturaCabecalhoDias;
 
   // ---------- corpo: grupos + linhas ----------
-  grupos.forEach((grupo) => {
+  blocos.forEach((grupo) => {
     doc.rect(x0, y, larguraTabela - colAssinatura, alturaLinha).fillAndStroke(COR_CINZA_GRUPO, COR_BORDA);
     doc.rect(xAssinatura, y, colAssinatura, alturaLinha).stroke(COR_BORDA);
     doc.fillColor("black").font("Helvetica-Bold").fontSize(7).text(grupo.titulo, x0, y + 3, { width: larguraTabela - colAssinatura, align: "center" });

@@ -5,17 +5,17 @@
 const HTML_BASE = document.documentElement.outerHTML;
 
 function telaLogin(msg, porEmail) {
-  const ultima = ls("cde_unidade") || "TERRA_FIRME";
+  const ultima = "JURUNAS"; // Terra Firme voltou para a tela anterior (endereço principal)
   $("#raiz").innerHTML = `
   <div class="login-fundo">
     <form id="form-login" class="login-card">
       <div class="selos" style="justify-content:center"><span class="selo-logo"><img src="${LOGO_BELEM}" alt="Saúde Belém · Prefeitura"></span><span class="selo-logo"><img src="${LOGO_UPA}" alt="UPA 24h"></span><span class="selo-logo"><img src="${LOGO_ASELC}" alt="ASELC"></span></div>
       <div class="kicker" style="text-align:center;margin-top:18px">PREFEITURA DE BELÉM · SECRETARIA DE SAÚDE</div>
       <h1 style="text-align:center;margin:6px 0 2px">Controle de Escala</h1>
-      <p class="subt" style="text-align:center;margin:0 0 18px">UPA Terra Firme · UPA Jurunas</p>
+      <p class="subt" style="text-align:center;margin:0 0 18px">UPA Jurunas · <a href="/">UPA Terra Firme entra pela tela da Terra Firme</a></p>
       ${msg ? `<p class="msg-erro">${esc(msg)}</p>` : ""}
       <label class="campo">Unidade</label>
-      <div class="unidades">${[["TERRA_FIRME", "UPA Terra Firme"], ["JURUNAS", "UPA Jurunas"]].map(([k, n]) => `<label class="op-unidade"><input type="radio" name="unidade" value="${k}" ${k === ultima ? "checked" : ""}><span>${n}</span></label>`).join("")}</div>
+      <div class="unidades">${[["JURUNAS", "UPA Jurunas"]].map(([k, n]) => `<label class="op-unidade"><input type="radio" name="unidade" value="${k}" ${k === ultima ? "checked" : ""}><span>${n}</span></label>`).join("")}</div>
       <div style="height:12px"></div>
       ${porEmail ? campo("E-mail (acesso antigo)", `<input id="lg-email" type="email" autocomplete="username" required>`) : campo("CPF", `<input id="lg-cpf" inputmode="numeric" autocomplete="username" placeholder="000.000.000-00" required>`)}
       <div style="height:10px"></div>

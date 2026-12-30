@@ -649,7 +649,7 @@ registrarCde(app, { ah, JWT_SECRET });
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
 // qualquer rota que não seja /api/* devolve o frontend (single-page app)
-app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(__dirname, "..", "public", "escala.html")));
+app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(__dirname, "..", "public", "index.html")));
 
 // qualquer erro que escape das rotas cai aqui — nunca mais derruba o processo
 app.use((err, req, res, next) => {

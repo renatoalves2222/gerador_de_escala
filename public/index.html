@@ -568,18 +568,14 @@ function VisaoEscala({token,gestor,podeEditar}){
     const sts = grade && grade.escala ? (grade.escala.setores&&grade.escala.setores.length?grade.escala.setores:[grade.escala.setor]) : [setorAtivo];
     return sts.every(st=>podeEditar(st));
   }
-  // com autorização o clique abre a janela do dia; sem ela, segue alternando só FE / FF
+  // a janela do dia mostra todas as siglas da legenda; sem autorização, só FE e FF ficam liberadas
   const editaDias = gestor.is_admin || gestor.pode_editar_dias;
   async function gravarDia(alocacaoId,dia,codigo){
     await api(`/api/alocacoes/${alocacaoId}/override`,token,{method:"PUT",body:JSON.stringify({dia,codigo})});
     setGrade(await api(`/api/escalas/${escalaId}/grade`,token));
   }
-  async function clicarDia(linha,dia,code){
-    if(!podeEditarEsc()) return;
-    if(editaDias) return setDiaAberto({linha,dia,code});
-    const seq=[null,"FE","FF"]; const atual=(code==="FE"||code==="FF")?code:null;
-    try{ await gravarDia(linha.alocacaoId,dia,seq[(seq.indexOf(atual)+1)%seq.length]); }
-    catch(e){ window.alert(e.message); }
+  function clicarDia(linha,dia,code){
+    if(podeEditarEsc()) setDiaAberto({linha,dia,code});
   }
   function abrirPainelFerias(){
     setMsgFerias(null);
@@ -753,18 +749,19 @@ function VisaoEscala({token,gestor,podeEditar}){
   );
 
   return h("div",null, header, seletorPeriodos, linhaResponsavel, painel,
-    podeEditarEsc() && modo==="grade" && h("p",{style:{fontSize:12,color:muted,margin:"0 0 8px"}}, editaDias?"Clique em um dia para mudar o plantão, a folga ou as férias.":"Clique em um dia para marcar FE ou FF. Para mudar plantões e folgas, peça autorização ao administrador."),
+    podeEditarEsc() && modo==="grade" && h("p",{style:{fontSize:12,color:muted,margin:"0 0 8px"}}, `Clique em um dia para escolher a sigla: ${grade.legenda.map(([c])=>c).join(", ")}.`),
     modo==="grade"?tabela:porDia, h(Legenda,{legenda:grade.legenda}),
-    diaAberto && h(MudarDia,{...diaAberto,legenda:grade.legenda,onFechar:()=>setDiaAberto(null),onGravar:codigo=>gravarDia(diaAberto.linha.alocacaoId,diaAberto.dia,codigo)}));
+    diaAberto && h(MudarDia,{...diaAberto,editaDias,legenda:grade.legenda,onFechar:()=>setDiaAberto(null),onGravar:codigo=>gravarDia(diaAberto.linha.alocacaoId,diaAberto.dia,codigo)}));
 }
 
 const textoManual = m => `Mudado manualmente${m.por?` por ${m.por}`:""}${m.em?` em ${new Date(m.em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})}`:""}. Pela escala seria ${m.automatico}.`;
 
 // Janela "Mudar dia": troca o código de um dia ou volta ao que a escala calcula.
-function MudarDia({linha,dia,code,legenda,onFechar,onGravar}){
+function MudarDia({linha,dia,code,legenda,editaDias,onFechar,onGravar}){
   const [erro,setErro]=useState(null);
   const [salvando,setSalvando]=useState(false);
   const manual=linha.manuais[dia];
+  const liberada=c=>editaDias||c==="FE"||c==="FF"||(manual&&c===manual.automatico);
   useEffect(()=>{ const tecla=e=>{ if(e.key==="Escape") onFechar(); }; window.addEventListener("keydown",tecla); return ()=>window.removeEventListener("keydown",tecla); },[]);
   async function gravar(codigo){
     setErro(null); setSalvando(true);
@@ -777,11 +774,12 @@ function MudarDia({linha,dia,code,legenda,onFechar,onGravar}){
       h("p",{style:{fontSize:13,color:muted,margin:"0 0 4px"}},linha.colaborador.nome),
       h("p",{style:{fontSize:12,color:muted,margin:"0 0 14px"}}, manual?textoManual(manual):`Está ${code}, calculado pela escala.`),
       h("div",{style:{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}},
-        legenda.map(([c,rotulo])=>h("button",{key:c,className:"btn","aria-pressed":c===code,disabled:salvando||c===code,onClick:()=>gravar(manual&&c===manual.automatico?null:c),
-          style:{padding:"10px 4px",borderRadius:6,border:`1px solid ${c===code?teal:line}`,background:c===code?teal+"12":panel,opacity:1}},
+        legenda.map(([c,rotulo])=>h("button",{key:c,className:"btn","aria-pressed":c===code,disabled:salvando||c===code||!liberada(c),onClick:()=>gravar(manual&&c===manual.automatico?null:c),
+          style:{padding:"10px 4px",borderRadius:6,border:`1px solid ${c===code?teal:line}`,background:c===code?teal+"12":panel,opacity:c===code||liberada(c)?1:.4}},
           h("div",{style:{fontFamily:"monospace",fontWeight:700,color:c==="F"?ink:corDoCodigo(c)}},c),
           h("div",{style:{fontSize:11,color:muted,marginTop:2}},rotulo)))
       ),
+      !editaDias && h("p",{style:{fontSize:12,color:muted,margin:"12px 0 0"}},"Seu usuário pode marcar FE e FF. Para usar PD, PN e F, peça ao administrador para marcar “Pode mudar dias da escala gerada” no seu cadastro, em Usuários, e entre de novo."),
       erro && h("p",{role:"alert",style:{fontSize:13,color:danger,margin:"14px 0 0"}},erro),
       h("div",{style:{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}},
         manual && h(Button,{onClick:()=>gravar(null),disabled:salvando},`Voltar ao automático (${manual.automatico})`),

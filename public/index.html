@@ -131,6 +131,7 @@ function TabButton({label,active,onClick}){
 
 function Painel({token,gestor,onLogout}){
   const [aba,setAba]=useState("colaboradores");
+  const [escalaGerada,setEscalaGerada]=useState(null); // abre direto a escala recém-gerada
   const [colaboradores,setColaboradores]=useState([]);
   const [carregando,setCarregando]=useState(true);
   const [erroGlobal,setErroGlobal]=useState(null);
@@ -161,7 +162,7 @@ function Painel({token,gestor,onLogout}){
           h("nav",{style:{display:"flex",gap:4,borderRadius:6,padding:4,background:"#EDEFEE"}},
             h(TabButton,{label:"Colaboradores",active:aba==="colaboradores",onClick:()=>setAba("colaboradores")}),
             h(TabButton,{label:"Nova Escala",active:aba==="nova",onClick:()=>setAba("nova")}),
-            h(TabButton,{label:"Escalas",active:aba==="escala",onClick:()=>setAba("escala")}),
+            h(TabButton,{label:"Escalas",active:aba==="escala",onClick:()=>{ setEscalaGerada(null); setAba("escala"); }}),
             gestor.is_admin && h(TabButton,{label:"Usuários",active:aba==="gestores",onClick:()=>setAba("gestores")})
           )
         )
@@ -172,8 +173,8 @@ function Painel({token,gestor,onLogout}){
       h("div",{style:{marginTop:24}},
         carregando ? h(Carregando) :
         aba==="colaboradores" ? h(Colaboradores,{token,gestor,colaboradores,recarregar:recarregarColaboradores,podeEditar}) :
-        aba==="nova" ? h(NovaEscala,{token,gestor,colaboradores,podeEditar,onGerada:()=>setAba("escala")}) :
-        aba==="escala" ? h(VisaoEscala,{token,gestor,podeEditar}) :
+        aba==="nova" ? h(NovaEscala,{token,gestor,colaboradores,podeEditar,onGerada:esc=>{ setEscalaGerada(esc); setAba("escala"); }}) :
+        aba==="escala" ? h(VisaoEscala,{token,gestor,podeEditar,escalaInicial:escalaGerada}) :
         aba==="gestores" && gestor.is_admin ? h(Usuarios,{token,gestor,colaboradores}) : null
       )
     )
@@ -451,6 +452,12 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
   const [erro,setErro]=useState(null);
   const [resultado,setResultado]=useState(null);
   const [enviando,setEnviando]=useState(false);
+  const [ocupados,setOcupados]=useState({}); // quem já está em outra escala deste período
+  useEffect(()=>{
+    let atual=true; setOcupados({});
+    if(inicio) api(`/api/escalas/ocupados?inicio=${inicio}`,token).then(l=>{ if(atual) setOcupados(Object.fromEntries(l.map(o=>[o.colaborador_id,o]))); }).catch(()=>{});
+    return ()=>{ atual=false; };
+  },[inicio]);
 
   const setoresProprios = [...new Set(colaboradores.map(c=>c.setor))].filter(podeEditar);
   const doSetor = colaboradores.filter(c=>setoresSel.includes(c.setor) && c.situacao==="A");
@@ -460,11 +467,14 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
     [...new Set(doSetor.filter(c=>c.setor===st).map(c=>c.cargo))].forEach(cg=>blocos.push({setor:st,cargo:cg}));
   });
   // o que ainda impede de gerar: aparece ao lado do botão, em vez de só deixá-lo apagado
-  const configurados = doSetor.filter(c=>!c.precisaConfiguracao);
+  const livres = doSetor.filter(c=>!ocupados[c.id]);
+  const configurados = livres.filter(c=>!c.precisaConfiguracao);
+  const setoresOcupados = setoresSel.filter(st=>doSetor.some(c=>c.setor===st) && !livres.some(c=>c.setor===st));
   const faltas = [];
   if(!inicio) faltas.push("Informe o início do ciclo.");
   if(!responsavel.trim()) faltas.push('Preencha o campo "Responsável pelo setor".');
-  if(doSetor.length>0 && configurados.length===0) faltas.push('Todos estão com "falta configurar": defina Par/Ímpar ou o início do ciclo na aba Colaboradores.');
+  if(doSetor.length>0 && livres.length===0) faltas.push("Todos já estão em outra escala deste período.");
+  else if(livres.length>0 && configurados.length===0) faltas.push('Todos estão com "falta configurar": defina Par/Ímpar ou o início do ciclo na aba Colaboradores.');
   else if(configurados.length>0 && configurados.every(c=>excluidos[c.id])) faltas.push("Marque pelo menos um colaborador.");
   function toggleSetor(st){
     setSetoresSel(sel=>sel.includes(st)?sel.filter(x=>x!==st):[...sel,st]);
@@ -478,7 +488,7 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
     try{
       const data = await api("/api/escalas",token,{method:"POST",body:JSON.stringify({setores:setoresSel,inicio,responsavel,excluidos:Object.keys(excluidos).filter(id=>excluidos[id])})});
       setResultado(data); setExcluidos({});
-      setTimeout(onGerada,900);
+      setTimeout(()=>onGerada(data.escala),900);
     }catch(e){ setErro(e.message); }
     finally{ setEnviando(false); }
   }
@@ -488,7 +498,8 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
       h(Field,{label:"Início do ciclo"}, h(Input,{type:"date",value:inicio,onChange:e=>setInicio(e.target.value)})),
       h("p",{style:{fontSize:12,color:muted}},"Fim do ciclo: ",h("strong",null,fmtBR(fimDoCiclo(inicio)))),
       Number(inicio.slice(-2))!==21 && h("p",{style:{fontSize:11,color:"#D98B2B"}},"⚠ O ciclo da unidade sempre começa no dia 21. Confira a data."),
-      h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)})),
+      h(Field,{label:"Responsável pelo setor"}, h(Input,{value:responsavel,placeholder:"Nome de quem assina",onChange:e=>setResponsavel(e.target.value)}),
+        h("p",{style:{fontSize:11,color:muted,margin:"4px 0 0"}},"A escala fica com este nome.")),
       h(Field,{label:setoresSel.length>1?`Setores (${setoresSel.length} — escala única)`:"Setor(es)"},
         h("div",{style:{display:"flex",flexDirection:"column",gap:6,maxHeight:260,overflowY:"auto"}},
           setoresProprios.map(st=>{
@@ -506,16 +517,19 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
       setoresSel.length===0 ? h(EmptyHint,{text:"Marque um ou mais setores — a lista de colaboradores vem do cadastro."}) :
       blocos.length===0 ? h(EmptyHint,{text:"Nenhum colaborador ativo nos setores marcados."}) :
       h("div",{style:{display:"flex",flexDirection:"column",gap:16}},
+        setoresOcupados.length>0 && h("div",{role:"status",style:{fontSize:13,color:"#8A5A12",background:"#D98B2B1A",border:"1px solid #D98B2B",borderRadius:8,padding:"10px 14px"}},
+          `Já ${setoresOcupados.length>1?"estão":"está"} em outra escala deste período: ${setoresOcupados.join(", ")}. Para juntar tudo em uma escala só, exclua a escala anterior na aba Escalas e gere de novo com todos os setores marcados. Ao excluir, os dias mudados à mão e as férias lançadas nela se perdem.`),
         blocos.map(({setor:st,cargo:cg}) => h("div",{key:st+"|"+cg,style:{background:panel,border:`1px solid ${line}`,borderRadius:8,padding:16}},
           h("div",{style:{fontSize:14,fontWeight:600,marginBottom:12}}, setoresSel.length>1 && h("span",{style:{color:teal}},st+" · "), cg),
           h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}},
             doSetor.filter(c=>c.setor===st&&c.cargo===cg).map(c=>{
-              const r = REGIMES[c.regime]; const bloqueado = c.precisaConfiguracao; const incluido = !excluidos[c.id] && !bloqueado;
+              const r = REGIMES[c.regime]; const ocupado = ocupados[c.id]; const bloqueado = c.precisaConfiguracao || !!ocupado; const incluido = !excluidos[c.id] && !bloqueado;
               return h("button",{key:c.id,className:"btn",disabled:bloqueado,onClick:()=>setExcluidos(e=>({...e,[c.id]:!e[c.id]})),
                 style:{display:"flex",alignItems:"center",gap:8,textAlign:"left",fontSize:14,padding:"8px 12px",borderRadius:6,border:`1px solid ${incluido?r.cor:line}`,background:incluido?r.cor+"12":"transparent"}},
                 h("span",{style:{width:16,height:16,borderRadius:3,background:incluido?r.cor:"#EDEFEE",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:11,flexShrink:0}}, incluido?"✓":""),
                 h("span",{style:{flex:1}},c.nome),
                 !bloqueado && precisaParidade(c.regime) && h("span",{style:{fontSize:10,color:r.cor,fontWeight:600}},rotuloGrupo(grupoNaEscala(c,inicio)).toUpperCase()),
+                ocupado ? h("span",{style:{fontSize:10,color:muted,textAlign:"right"}},`já na escala de ${ocupado.responsavel}`) :
                 bloqueado && h("span",{style:{fontSize:10,color:danger}},"⚠ falta configurar")
               );
             })
@@ -532,11 +546,12 @@ function NovaEscala({token,gestor,colaboradores,podeEditar,onGerada}){
 }
 
 // ============================================================== VisaoEscala
-function VisaoEscala({token,gestor,podeEditar}){
+const setoresDaEsc = e => e.setores&&e.setores.length?e.setores:[e.setor];
+function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   const [setores,setSetores]=useState([]);
   const [setorAtivo,setSetorAtivo]=useState(null);
   const [escalas,setEscalas]=useState([]);
-  const [escalaId,setEscalaId]=useState(null);
+  const [escalaId,setEscalaId]=useState(escalaInicial?escalaInicial.id:null);
   const [grade,setGrade]=useState(null);
   const [carregando,setCarregando]=useState(true);
   const [excluindo,setExcluindo]=useState(false);
@@ -548,14 +563,19 @@ function VisaoEscala({token,gestor,podeEditar}){
   const [salvandoFerias,setSalvandoFerias]=useState(false);
   const [msgFerias,setMsgFerias]=useState(null);
 
-  useEffect(()=>{ api("/api/setores",token).then(s=>{ setSetores(s); if(s[0]) setSetorAtivo(s[0]); }).finally(()=>setCarregando(false)); },[]);
+  useEffect(()=>{ api("/api/setores",token).then(s=>{ setSetores(s); if(s[0]) setSetorAtivo(escalaInicial?setoresDaEsc(escalaInicial)[0]:s[0]); }).finally(()=>setCarregando(false)); },[]);
   useEffect(()=>{
     if(!setorAtivo) return;
-    setGrade(null); setEscalaId(null);
+    let atual=true; setGrade(null);
     api(`/api/escalas?setor=${encodeURIComponent(setorAtivo)}`,token).then(es=>{
+      if(!atual) return;
       setEscalas(es);
-      if(es[0]){ setEscalaId(es[0].id); api(`/api/escalas/${es[0].id}/grade`,token).then(setGrade); }
+      // se o setor também está na escala aberta, continua nela; senão abre a mais recente dele
+      const abrir = es.find(e=>e.id===escalaId)||es[0];
+      setEscalaId(abrir?abrir.id:null);
+      if(abrir) api(`/api/escalas/${abrir.id}/grade`,token).then(g=>{ if(atual) setGrade(g); });
     });
+    return ()=>{ atual=false; };
   },[setorAtivo]);
 
   function abrirEscala(id){
@@ -619,7 +639,7 @@ function VisaoEscala({token,gestor,podeEditar}){
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url; a.download = `escala-${grade.escala.setor.replace(/[^A-Za-z0-9]+/g,"-")}-${grade.escala.inicio}.pdf`;
+      a.href = url; a.download = `escala-${(setoresDaEsc(grade.escala).length>1?grade.escala.responsavel:grade.escala.setor).replace(/[^A-Za-z0-9]+/g,"-")}-${grade.escala.inicio}.pdf`;
       document.body.appendChild(a); a.click(); a.remove();
       URL.revokeObjectURL(url);
     } catch(e){ window.alert(e.message || "Não foi possível exportar."); }
@@ -640,9 +660,10 @@ function VisaoEscala({token,gestor,podeEditar}){
 
   const seletorPeriodos = h("div",{style:{display:"flex",gap:8,flexWrap:"wrap",marginBottom:16}},
     escalas.map(e=>h("button",{key:e.id,className:"btn",onClick:()=>abrirEscala(e.id),
-      style:{fontSize:13,padding:"6px 12px",borderRadius:6,border:`1px solid ${e.id===escalaId?teal:line}`,background:e.id===escalaId?teal+"12":panel,color:e.id===escalaId?teal:muted,fontWeight:e.id===escalaId?600:400}},
-      `${fmtBR(e.inicio)} a ${fmtBR(e.fim)}`,
-      e.setores&&e.setores.length>1 && h("span",{style:{fontSize:11,marginLeft:6,opacity:.8}},`· ${e.setores.join(" + ")}`)
+      style:{fontSize:13,textAlign:"left",padding:"6px 12px",borderRadius:6,border:`1px solid ${e.id===escalaId?teal:line}`,background:e.id===escalaId?teal+"12":panel,color:e.id===escalaId?teal:muted,fontWeight:e.id===escalaId?600:400}},
+      h("div",{style:{fontWeight:600}},e.responsavel),
+      h("div",{style:{fontSize:12}},`${fmtBR(e.inicio)} a ${fmtBR(e.fim)}`),
+      setoresDaEsc(e).length>1 && h("div",{style:{fontSize:11,opacity:.8,maxWidth:320}},setoresDaEsc(e).join(" + "))
     ))
   );
 

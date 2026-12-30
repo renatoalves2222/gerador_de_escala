@@ -81,7 +81,12 @@ function gerarPdfEscala({ escala, dias, linhas }, res) {
 
   const alturaTopo = 96;
   const alturaFaixa = 16;
-  const alturaSetorMes = 24;
+  // escala com vários setores leva o nome do responsável; a faixa cresce para caber todos os setores
+  const variosSetores = multiSetor || (escala.setores && escala.setores.length > 1);
+  const textoSetor = `${variosSetores ? "SETORES" : "SETOR"}: ${escala.setor}`;
+  const medida = new PDFDocument({ autoFirstPage: false });
+  const alturaTextoSetores = variosSetores ? medida.font("Helvetica-Bold").fontSize(6.5).heightOfString(textoSetor, { width: colIdent - 8 }) : 0;
+  const alturaSetorMes = Math.max(24, Math.ceil(alturaTextoSetores) + 16);
   const alturaCabecalhoDias = 26;
   const alturaLinha = 14;
   const alturaCorpo = totalLinhasComGrupo * alturaLinha;
@@ -138,8 +143,10 @@ function gerarPdfEscala({ escala, dias, linhas }, res) {
   doc.moveTo(x0 + largSetor, y).lineTo(x0 + largSetor, y + alturaSetorMes).stroke(COR_BORDA);
   doc.moveTo(x0 + largSetor + colHorario, y).lineTo(x0 + largSetor + colHorario, y + alturaSetorMes).stroke(COR_BORDA);
   doc.moveTo(x0 + colIdent + colHorario + larguraGrade, y).lineTo(x0 + colIdent + colHorario + larguraGrade, y + alturaSetorMes + alturaCabecalhoDias).stroke(COR_BORDA);
-  const textoSetor = `${multiSetor || (escala.setores && escala.setores.length > 1) ? "SETORES" : "SETOR"}: ${escala.setor}`;
-  doc.font("Helvetica-Bold").fontSize(textoSetor.length > 45 ? 6.5 : 8).text(textoSetor, x0 + 4, y + (textoSetor.length > 45 ? 3 : 5), { width: largSetor - 8, height: alturaSetorMes - 4, ellipsis: true });
+  if (variosSetores) {
+    doc.font("Helvetica-Bold").fontSize(8).text(`ESCALA: ${escala.responsavel}`, x0 + 4, y + 3, { width: largSetor - 8, height: 9, ellipsis: true });
+    doc.fontSize(6.5).text(textoSetor, x0 + 4, y + 13, { width: largSetor - 8 });
+  } else doc.font("Helvetica-Bold").fontSize(textoSetor.length > 45 ? 6.5 : 8).text(textoSetor, x0 + 4, y + (textoSetor.length > 45 ? 3 : 5), { width: largSetor - 8, height: alturaSetorMes - 4, ellipsis: true });
   const periodoTexto = `${fmtBR(dias[0])} A ${fmtBR(dias[dias.length - 1])} - ${MESES[new Date(dias[dias.length - 1] + "T00:00:00").getMonth()]}`;
   doc.font("Helvetica-Bold").fontSize(7).text("MÊS", x0 + largSetor + colHorario, y + 2, { width: larguraGrade, align: "center" });
   doc.font("Helvetica").fontSize(7).text(periodoTexto, x0 + largSetor + colHorario, y + 10, { width: larguraGrade, align: "center" });

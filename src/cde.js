@@ -5,7 +5,6 @@ const path = require("path");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { pool } = require("./db");
-const { migrarTerraFirme } = require("./migrar-terra-firme");
 
 const COLECOES = ["config", "colaboradores", "ocorrencias", "trocas"];
 const UNIDADES = { TERRA_FIRME: "UPA Terra Firme", JURUNAS: "UPA Jurunas" };
@@ -62,7 +61,6 @@ async function initCde() {
     await pool.query("INSERT INTO cde_meta (chave, valor) VALUES ('perfil_super', now()::text)");
   }
   // cópia única dos dados da Terra Firme (tabelas antigas continuam intactas)
-  try { await migrarTerraFirme(); } catch (e) { console.error("Migração Terra Firme falhou (dados antigos intactos):", e); }
   // relatório (só leitura) do que foi lançado na Terra Firme pelo sistema novo, que a tela anterior não mostra
   try {
     const { rows } = await pool.query(
@@ -70,6 +68,11 @@ async function initCde() {
        WHERE unidade = 'TERRA_FIRME' AND coalesce(atualizado_por, '') <> 'migração' GROUP BY colecao ORDER BY colecao`);
     console.log("Terra Firme no sistema novo (fora da cópia de 01/12):", rows.length ? rows.map((r) => `${r.colecao}=${r.n} (último ${new Date(r.ultimo).toISOString()})`).join(", ") : "nada lançado");
   } catch (e) { console.error("Relatório Terra Firme no sistema novo falhou:", e.message); }
+  // relatório (só leitura): registros de outras unidades nas tabelas da tela da Terra Firme
+  try {
+    const q = async (t) => (await pool.query(`SELECT unidade, count(*)::int AS n FROM ${t} GROUP BY unidade ORDER BY unidade`)).rows.map((r) => `${r.unidade}=${r.n}`).join(" ");
+    console.log(`Tabelas da tela da Terra Firme por unidade: colaboradores ${await q("colaboradores")}; escalas ${await q("escalas")}; gestores ${await q("gestores")}`);
+  } catch (e) { console.log("Tabelas da tela da Terra Firme sem coluna unidade:", e.message); }
 }
 
 const soDigitos = (s) => String(s || "").replace(/\D/g, "");

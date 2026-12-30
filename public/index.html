@@ -594,6 +594,10 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
     await api(`/api/alocacoes/${alocacaoId}/override`,token,{method:"PUT",body:JSON.stringify({dia,codigo})});
     setGrade(await api(`/api/escalas/${escalaId}/grade`,token));
   }
+  async function gravarDias(alocacaoId,dias){
+    await api(`/api/alocacoes/${alocacaoId}/dias`,token,{method:"PUT",body:JSON.stringify({dias})});
+    setGrade(await api(`/api/escalas/${escalaId}/grade`,token));
+  }
   function clicarDia(linha,dia,code){
     if(podeEditarEsc()) setDiaAberto({linha,dia,code});
   }
@@ -772,13 +776,14 @@ function VisaoEscala({token,gestor,podeEditar,escalaInicial}){
   return h("div",null, header, seletorPeriodos, linhaResponsavel, painel,
     podeEditarEsc() && modo==="grade" && h("p",{style:{fontSize:12,color:muted,margin:"0 0 8px"}}, `Clique em um dia para escolher a sigla: ${grade.legenda.map(([c])=>c).join(", ")}.`),
     modo==="grade"?tabela:porDia, h(Legenda,{legenda:grade.legenda}),
-    diaAberto && h(MudarDia,{...diaAberto,editaDias,legenda:grade.legenda,onFechar:()=>setDiaAberto(null),onGravar:codigo=>gravarDia(diaAberto.linha.alocacaoId,diaAberto.dia,codigo)}));
+    diaAberto && h(MudarDia,{...diaAberto,editaDias,legenda:grade.legenda,onFechar:()=>setDiaAberto(null),diasEscala:grade.dias,onGravar:codigo=>gravarDia(diaAberto.linha.alocacaoId,diaAberto.dia,codigo),onGravarDias:dias=>gravarDias(diaAberto.linha.alocacaoId,dias)}));
 }
 
 const textoManual = m => `Mudado manualmente${m.por?` por ${m.por}`:""}${m.em?` em ${new Date(m.em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})}`:""}. Pela escala seria ${m.automatico}.`;
 
 // Janela "Mudar dia": troca o código de um dia ou volta ao que a escala calcula.
-function MudarDia({linha,dia,code,legenda,editaDias,onFechar,onGravar}){
+function MudarDia({linha,dia,code,legenda,editaDias,diasEscala,onFechar,onGravar,onGravarDias}){
+  const [porPeriodo,setPorPeriodo]=useState(false);
   const [erro,setErro]=useState(null);
   const [salvando,setSalvando]=useState(false);
   const manual=linha.manuais[dia];
@@ -791,10 +796,14 @@ function MudarDia({linha,dia,code,legenda,editaDias,onFechar,onGravar}){
   }
   return h("div",{onClick:e=>{ if(e.target===e.currentTarget) onFechar(); },style:{position:"fixed",inset:0,background:"rgba(22,35,43,.45)",zIndex:50,overflowY:"auto",padding:16,display:"flex"}},
     h("div",{role:"dialog","aria-modal":true,"aria-label":"Mudar dia",style:{background:panel,borderRadius:8,padding:20,width:"100%",maxWidth:420,margin:"auto"}},
-      h("h2",{style:{fontSize:16,fontWeight:600,margin:"0 0 4px"}},`Mudar dia ${fmtBR(dia)} (${WEEKDAYS[new Date(dia+"T00:00:00").getDay()]})`),
+      h("h2",{style:{fontSize:16,fontWeight:600,margin:"0 0 4px"}},porPeriodo?"Mudar período":`Mudar dia ${fmtBR(dia)} (${WEEKDAYS[new Date(dia+"T00:00:00").getDay()]})`),
       h("p",{style:{fontSize:13,color:muted,margin:"0 0 4px"}},linha.colaborador.nome),
-      h("p",{style:{fontSize:12,color:muted,margin:"0 0 14px"}}, manual?textoManual(manual):`Está ${code}, calculado pela escala.`),
-      h("div",{style:{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}},
+      h("div",{style:{display:"flex",gap:4,background:"#EDEFEE",borderRadius:6,padding:4,margin:"10px 0 12px"}},
+        [[false,"Só este dia"],[true,"Um período"]].map(([v,t])=>h("button",{key:t,className:"btn","aria-pressed":porPeriodo===v,onClick:()=>{setErro(null);setPorPeriodo(v);},
+          style:{flex:1,padding:"6px 8px",borderRadius:5,fontSize:13,background:porPeriodo===v?panel:"transparent",color:porPeriodo===v?ink:muted,fontWeight:porPeriodo===v?600:400}},t))),
+      porPeriodo && h(MudarPeriodo,{linha,dia,legenda,editaDias,diasEscala,onFechar,onGravarDias}),
+      !porPeriodo && h("p",{style:{fontSize:12,color:muted,margin:"0 0 14px"}}, manual?textoManual(manual):`Está ${code}, calculado pela escala.`),
+      !porPeriodo && h("div",{style:{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}},
         legenda.map(([c,rotulo])=>h("button",{key:c,className:"btn","aria-pressed":c===code,disabled:salvando||c===code||!liberada(c),onClick:()=>gravar(manual&&c===manual.automatico?null:c),
           style:{padding:"10px 4px",borderRadius:6,border:`1px solid ${c===code?teal:line}`,background:c===code?teal+"12":panel,opacity:c===code||liberada(c)?1:.4}},
           h("div",{style:{fontFamily:"monospace",fontWeight:700,color:c==="F"?ink:corDoCodigo(c)}},c),
@@ -802,10 +811,76 @@ function MudarDia({linha,dia,code,legenda,editaDias,onFechar,onGravar}){
       ),
       !editaDias && h("p",{style:{fontSize:12,color:muted,margin:"12px 0 0"}},"Seu usuário pode marcar FE e FF. Para usar PD, PN e F, peça ao administrador para marcar “Pode mudar dias da escala gerada” no seu cadastro, em Usuários, e entre de novo."),
       erro && h("p",{role:"alert",style:{fontSize:13,color:danger,margin:"14px 0 0"}},erro),
-      h("div",{style:{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}},
+      !porPeriodo && h("div",{style:{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}},
         manual && h(Button,{onClick:()=>gravar(null),disabled:salvando},`Voltar ao automático (${manual.automatico})`),
         h(Button,{onClick:onFechar},"Cancelar"))
     )
+  );
+}
+
+// Alternância sugerida: n = dias desde o início do período, iso = a data
+const RITMOS = {
+  "12x36":["Dia sim, dia não (12x36)",n=>n%2===0],
+  "12x48":["Um dia sim, dois não (12x48)",n=>n%3===0],
+  semana:["Segunda a sexta",(n,iso)=>{ const wd=new Date(iso+"T00:00:00").getDay(); return wd>=1&&wd<=5; }],
+  todos:["Todos os dias",()=>true],
+};
+
+// "Um período": monta a sugestão de trabalho e folga, deixa ajustar dia a dia e grava tudo de uma vez.
+function MudarPeriodo({linha,dia,legenda,editaDias,diasEscala,onFechar,onGravarDias}){
+  const regime=linha.colaborador.regime;
+  const [inicio,setInicio]=useState(dia);
+  const [fim,setFim]=useState(diasEscala[diasEscala.length-1]);
+  const [sigla,setSigla]=useState(!editaDias?"FE":precisaParidade(regime)||precisaCiclo(regime)?(/Noturno$/.test(regime)?"PN":"PD"):"PD");
+  const [ritmo,setRitmo]=useState(precisaParidade(regime)?"12x36":precisaCiclo(regime)?"12x48":"semana");
+  const [ajustes,setAjustes]=useState({}); // dias trocados pelo usuário na sugestão
+  const [erro,setErro]=useState(null);
+  const [salvando,setSalvando]=useState(false);
+  const plantao=sigla==="PD"||sigla==="PN";
+  const mudar=set=>v=>{ setAjustes({}); setErro(null); set(v); };
+  const atual=iso=>linha.dias[diasEscala.indexOf(iso)];
+  const automatico=iso=>linha.manuais[iso]?linha.manuais[iso].automatico:atual(iso);
+  // no plantão, o dia alterna entre a sigla e F; nas demais, entre a sigla e o que já estava
+  const folga=iso=>plantao?"F":atual(iso);
+  const sugestao=diasEscala.filter(d=>d>=inicio&&d<=fim).map((iso,n)=>{
+    let c=!plantao||RITMOS[ritmo][1](n,iso)?sigla:"F";
+    if(plantao&&(atual(iso)==="FE"||atual(iso)==="FF")) c=atual(iso); // férias e folga feriado ficam
+    return [iso,ajustes[iso]||c];
+  });
+  // plantão colado no dia de antes ou de depois do período: avisa, não impede
+  const trabalha=c=>c==="PD"||c==="PN";
+  const vizinhos=!plantao||ritmo==="semana"||ritmo==="todos"||!sugestao.length?[]:
+    [[addDaysISO(sugestao[0][0],-1),sugestao[0]],[addDaysISO(sugestao[sugestao.length-1][0],1),sugestao[sugestao.length-1]]]
+      .filter(([fora,[,c]])=>trabalha(c)&&trabalha(atual(fora))).map(([fora,[iso]])=>[iso,fora].sort().map(fmtBR).join(" e "));
+  async function aplicar(){
+    const dias={};
+    sugestao.forEach(([iso,c])=>{ if(c!==atual(iso)) dias[iso]=c===automatico(iso)?null:c; });
+    if(Object.keys(dias).length===0) return setErro(sugestao.length?"Os dias escolhidos já estão assim na escala.":"A data final deve ser igual ou posterior à inicial.");
+    setErro(null); setSalvando(true);
+    try{ await onGravarDias(dias); onFechar(); }
+    catch(e){ setErro(e.message); setSalvando(false); }
+  }
+  const data=(rotulo,v,set)=>h(Field,{label:rotulo}, h(Input,{"aria-label":rotulo,type:"date",value:v,min:diasEscala[0],max:diasEscala[diasEscala.length-1],onChange:e=>mudar(set)(e.target.value)}));
+  return h("div",null,
+    h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}, data("Início",inicio,setInicio), data("Fim",fim,setFim)),
+    h("div",{style:{display:"grid",gridTemplateColumns:`repeat(${legenda.length},1fr)`,gap:6,margin:"12px 0"}},
+      legenda.map(([c,nome])=>{ const livre=editaDias||c==="FE"||c==="FF";
+        return h("button",{key:c,className:"btn",title:nome,"aria-pressed":c===sigla,disabled:!livre,onClick:()=>mudar(setSigla)(c),
+          style:{padding:"8px 0",borderRadius:6,fontFamily:"monospace",fontWeight:700,border:`1px solid ${c===sigla?teal:line}`,background:c===sigla?teal+"12":panel,color:c==="F"?ink:corDoCodigo(c)}},c); })),
+    plantao && h(Field,{label:"Alternância (o início do período é o 1º plantão)"},
+      h(Select,{"aria-label":"Alternância",value:ritmo,onChange:e=>mudar(setRitmo)(e.target.value)}, Object.entries(RITMOS).map(([k,[t]])=>h("option",{key:k,value:k},t)))),
+    h("p",{style:{fontSize:12,color:muted,margin:"12px 0 6px"}}, `Sugestão${plantao?`: ${sugestao.filter(([,c])=>c===sigla).length} plantões`:""}. Clique em um dia para ajustar.`),
+    h("div",{style:{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:4}},
+      sugestao.map(([iso,c])=>h("button",{key:iso,className:"btn","aria-label":`${fmtBR(iso)}: ${c}`,onClick:()=>setAjustes(a=>({...a,[iso]:c===sigla?folga(iso):sigla})),
+        style:{padding:"4px 0",borderRadius:5,border:`1px solid ${c!==atual(iso)?teal:line}`,background:c!==atual(iso)?teal+"12":panel}},
+        h("div",{style:{fontSize:10,color:muted}},`${WEEKDAYS[new Date(iso+"T00:00:00").getDay()]} ${iso.slice(-2)}`),
+        h("div",{style:{fontFamily:"monospace",fontWeight:700,fontSize:12,color:c==="F"?ink:corDoCodigo(c)}},c)))),
+    h("p",{style:{fontSize:11,color:muted,margin:"8px 0 0"}},`Em destaque, os dias que vão mudar.${plantao?" Férias e folga feriado já marcadas ficam como estão.":""}`),
+    vizinhos.length>0 && h("p",{style:{fontSize:12,color:"#B45309",margin:"8px 0 0"}},`Atenção: ficam dois plantões seguidos em ${vizinhos.join(" e em ")}.`),
+    erro && h("p",{role:"alert",style:{fontSize:13,color:danger,margin:"12px 0 0"}},erro),
+    h("div",{style:{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}},
+      h(Button,{onClick:onFechar},"Cancelar"),
+      h(Button,{primary:true,onClick:aplicar,disabled:salvando},salvando?"Salvando…":"Aplicar no período"))
   );
 }
 

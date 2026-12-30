@@ -420,7 +420,9 @@ app.get("/api/escalas/ocupados", autenticar, ah(async (req, res) => {
 app.post("/api/escalas", autenticar, ah(async (req, res) => {
   const { setor, setores, inicio, responsavel, excluidos } = req.body || {};
   const nome = limparNomeEscala((req.body || {}).nome);
+  const titulo = limparNomeEscala((req.body || {}).titulo);
   if (nome && nome.length > NOME_ESCALA_MAX) return res.status(400).json({ erro: `O nome da escala pode ter até ${NOME_ESCALA_MAX} letras.` });
+  if (titulo && titulo.length > NOME_ESCALA_MAX) return res.status(400).json({ erro: `O título da escala pode ter até ${NOME_ESCALA_MAX} letras.` });
   // aceita vários setores (escala única juntando todos) ou o campo antigo "setor"
   const listaSetores = [...new Set((Array.isArray(setores) && setores.length ? setores : setor ? [setor] : [])
     .map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
@@ -457,8 +459,8 @@ app.post("/api/escalas", autenticar, ah(async (req, res) => {
   try {
     await client.query("BEGIN");
     const { rows: escRows } = await client.query(
-      `INSERT INTO escalas (setor, setores, inicio, fim, responsavel, criado_por, nome) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [setorU, setoresIncluidos, inicio, fimISO, responsavel.trim().toUpperCase(), req.gestor.id, nome]
+      `INSERT INTO escalas (setor, setores, inicio, fim, responsavel, criado_por, nome, titulo) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [setorU, setoresIncluidos, inicio, fimISO, responsavel.trim().toUpperCase(), req.gestor.id, nome, titulo]
     );
     const escala = escRows[0];
     for (const c of incluidos) {
@@ -535,7 +537,7 @@ app.get("/api/escalas", autenticar, ah(async (req, res) => {
 }));
 
 // edita uma escala já gerada, sem perder férias, dias mudados e ordem de quem continua nela.
-// { nome, responsavel, incluir: [ids de colaboradores], remover: [ids de alocações],
+// { nome, titulo, responsavel, incluir: [ids de colaboradores], remover: [ids de alocações],
 //   horarios: { idDoColaborador: "08:00–17:00" ou null } } — só o que vier muda.
 // O horário é do cadastro da pessoa (administrativo): vale em todas as escalas dela.
 app.patch("/api/escalas/:id", autenticar, ah(async (req, res) => {
@@ -543,8 +545,10 @@ app.patch("/api/escalas/:id", autenticar, ah(async (req, res) => {
   const lista = (v) => [...new Set((Array.isArray(v) ? v : []).map(String))];
   const incluir = lista(b.incluir), remover = lista(b.remover);
   const nome = limparNomeEscala(b.nome);
+  const titulo = limparNomeEscala(b.titulo);
   const responsavel = String(b.responsavel || "").trim().toUpperCase();
   if (nome && nome.length > NOME_ESCALA_MAX) return res.status(400).json({ erro: `O nome da escala pode ter até ${NOME_ESCALA_MAX} letras.` });
+  if (titulo && titulo.length > NOME_ESCALA_MAX) return res.status(400).json({ erro: `O título da escala pode ter até ${NOME_ESCALA_MAX} letras.` });
   if (b.responsavel !== undefined && !responsavel) return res.status(400).json({ erro: "Informe o responsável pelo setor." });
   const horarios = Object.entries(b.horarios || {}).map(([id, v]) => [id, limparHorario(v)]);
   if (horarios.some(([, v]) => v === undefined)) return res.status(400).json({ erro: ERRO_HORARIO });
@@ -612,8 +616,9 @@ app.patch("/api/escalas/:id", autenticar, ah(async (req, res) => {
     }
 
     const { rows: salvas } = await client.query(
-      "UPDATE escalas SET nome = $2, responsavel = $3, setores = $4, setor = $5 WHERE id = $1 RETURNING *",
-      [escala.id, b.nome !== undefined ? nome : escala.nome, responsavel || escala.responsavel, setores, setores.join(" / ")]
+      "UPDATE escalas SET nome = $2, responsavel = $3, setores = $4, setor = $5, titulo = $6 WHERE id = $1 RETURNING *",
+      [escala.id, b.nome !== undefined ? nome : escala.nome, responsavel || escala.responsavel, setores, setores.join(" / "),
+        b.titulo !== undefined ? titulo : escala.titulo]
     );
     await client.query("COMMIT");
     res.json(salvas[0]);

@@ -10,6 +10,7 @@ const LOGO_UPA = path.join(ASSETS, "image2.png");
 const WEEKDAYS = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"];
 const MESES = ["JANEIRO","FEVEREIRO","MARÇO","ABRIL","MAIO","JUNHO","JULHO","AGOSTO","SETEMBRO","OUTUBRO","NOVEMBRO","DEZEMBRO"];
 
+const TITULO_PADRAO = "ESCALA DE TRABALHO DA EQUIPE APOIO";
 const COR_DOMINGO = "#FF3B30";
 const COR_SABADO = "#FF9F1C";
 const COR_CINZA_GRUPO = "#D9D9D9";
@@ -53,10 +54,13 @@ function gerarPdfEscala({ escala, dias, linhas, blocos }, res) {
   // o nome sai na faixa quando a escala tem um próprio; com vários setores e sem nome, vale o do responsável. A faixa cresce para caber todos os setores
   const variosSetores = multiSetor || (escala.setores && escala.setores.length > 1);
   const textoSetor = `${variosSetores ? "SETORES" : "SETOR"}: ${escala.setor}`;
-  const comNome = variosSetores || !!escala.nome;
-  const textoNome = `ESCALA: ${escala.nome || escala.responsavel}`;
+  // Nome igual ao título da faixa não se repete logo abaixo dela.
+  const titulo = escala.titulo || TITULO_PADRAO;
+  const nomeEscala = escala.nome || (variosSetores ? escala.responsavel : "");
+  const textoNome = nomeEscala === titulo ? "" : nomeEscala;
+  const comNome = variosSetores || !!textoNome;
   const medida = new PDFDocument({ autoFirstPage: false });
-  const alturaNome = comNome ? Math.ceil(medida.font("Helvetica-Bold").fontSize(8).heightOfString(textoNome, { width: colIdent - 8 })) : 0;
+  const alturaNome = textoNome ? Math.ceil(medida.font("Helvetica-Bold").fontSize(8).heightOfString(textoNome, { width: colIdent - 8 })) : 0;
   const alturaTextoSetores = comNome ? medida.font("Helvetica-Bold").fontSize(6.5).heightOfString(textoSetor, { width: colIdent - 8 }) : 0;
   const alturaSetorMes = Math.max(24, Math.ceil(alturaTextoSetores) + alturaNome + 6);
   const alturaCabecalhoDias = 26;
@@ -104,9 +108,9 @@ function gerarPdfEscala({ escala, dias, linhas, blocos }, res) {
   doc.text("Página 1 de 1", xTitulo + 2 * terco, y + 52, { width: terco, align: "center" });
   y += alturaTopo;
 
-  // ---------- faixa "ESCALA DE TRABALHO DA EQUIPE APOIO" ----------
+  // ---------- faixa do título ----------
   doc.rect(x0, y, larguraTabela, alturaFaixa).fillAndStroke(COR_CINZA_CLARO, COR_BORDA);
-  doc.fillColor("black").font("Helvetica-Bold").fontSize(9).text("ESCALA DE TRABALHO DA EQUIPE APOIO", x0, y + 4, { width: larguraTabela, align: "center" });
+  doc.fillColor("black").font("Helvetica-Bold").fontSize(9).text(titulo, x0, y + 4, { width: larguraTabela, align: "center" });
   y += alturaFaixa;
 
   // ---------- SETOR / MÊS ----------
@@ -116,7 +120,8 @@ function gerarPdfEscala({ escala, dias, linhas, blocos }, res) {
   doc.moveTo(x0 + largSetor + colHorario, y).lineTo(x0 + largSetor + colHorario, y + alturaSetorMes).stroke(COR_BORDA);
   doc.moveTo(x0 + colIdent + colHorario + larguraGrade, y).lineTo(x0 + colIdent + colHorario + larguraGrade, y + alturaSetorMes + alturaCabecalhoDias).stroke(COR_BORDA);
   if (comNome) {
-    doc.font("Helvetica-Bold").fontSize(8).text(textoNome, x0 + 4, y + 3, { width: largSetor - 8 });
+    doc.font("Helvetica-Bold").fontSize(8);
+    if (textoNome) doc.text(textoNome, x0 + 4, y + 3, { width: largSetor - 8 });
     doc.fontSize(6.5).text(textoSetor, x0 + 4, y + 4 + alturaNome, { width: largSetor - 8 });
   } else doc.font("Helvetica-Bold").fontSize(textoSetor.length > 45 ? 6.5 : 8).text(textoSetor, x0 + 4, y + (textoSetor.length > 45 ? 3 : 5), { width: largSetor - 8, height: alturaSetorMes - 4, ellipsis: true });
   const periodoTexto = `${fmtBR(dias[0])} A ${fmtBR(dias[dias.length - 1])} - ${MESES[new Date(dias[dias.length - 1] + "T00:00:00").getMonth()]}`;

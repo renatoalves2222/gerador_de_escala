@@ -41,7 +41,7 @@ O banco Postgres já está provisionado no Railway, no projeto **escala-upa-dagu
 - `POST /api/colaboradores/importar` (multipart, campo `arquivo`; só admin) — faz upsert
   por `Chapa`, então reenviar o arquivo atualiza quem já existe sem duplicar
 - `POST /api/escalas` `{setor, inicio, responsavel, excluidos:[]}` → gera a escala do ciclo
-- `PATCH /api/escalas/:id` `{nome, responsavel, incluir:[ids de colaboradores], remover:[ids de alocações], horarios:{id: "08:00–17:00"}}` → edita a escala
+- `PATCH /api/escalas/:id` `{nome, titulo, responsavel, incluir:[ids de colaboradores], remover:[ids de alocações], horarios:{id: "08:00–17:00"}}` → edita a escala
   gerada sem perder férias, dias mudados e ordem de quem continua; sem `nome`, ela leva o nome do responsável
 - `GET  /api/escalas/:id/grade` → grade pronta (dias × colaboradores × código)
 - `PUT  /api/escalas/:id/ordem` `{alocacoes:[ids]}` (ou `null` para a ordem padrão) → ordem de exibição na tela e no PDF;
